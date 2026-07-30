@@ -1,5 +1,6 @@
 import { WebDAVClient } from "./WebDAVClient.js";
 import { repairAppData } from "./dataRepair.js";
+import { mergePulledData } from "./syncMerge.js";
 
 let isSyncing = false;
 
@@ -22,7 +23,7 @@ function countConfigIcons(config) {
 export async function performSync(force = false) {
   if (isSyncing) {
     console.log("Sync in progress, skipping.");
-    return;
+    return { skipped: true, reason: "in_progress" };
   }
 
   isSyncing = true;
@@ -99,6 +100,8 @@ export async function performSync(force = false) {
     let statsChanged = false;
     let configPushed = false;
     let statsPushed = false;
+    let configPulled = false;
+    let statsPulled = false;
     let newDataToSave = null;
 
     // --- CONFIG 同步逻辑 ---
@@ -114,6 +117,7 @@ export async function performSync(force = false) {
           newDataToSave.version = remoteConfig.version;
           newDataToSave.update_timestamp = remoteConfig.update_timestamp;
           configChanged = true;
+          configPulled = true;
           syncResultMessages.push("已阻止空数据覆盖，改为拉取云端配置");
         }
         // 云端也无有效数据时不做任何操作（不推送空配置）
@@ -133,7 +137,6 @@ export async function performSync(force = false) {
 
         await client.putFile(FILES.CONFIG, configPayload);
         metaData.update_timestamp = localConfigTs;
-        configChanged = true;
         configPushed = true;
         syncResultMessages.push("本地配置已推送");
       }
@@ -156,6 +159,7 @@ export async function performSync(force = false) {
           newDataToSave.update_timestamp = remoteConfig.update_timestamp;
 
           configChanged = true;
+          configPulled = true;
           syncResultMessages.push("云端配置已拉取");
         }
       }
@@ -173,7 +177,6 @@ export async function performSync(force = false) {
 
       await client.putFile(FILES.STATS, statsPayload);
       metaData.stats_updatetime = localStatsTs;
-      statsChanged = true;
       statsPushed = true;
       // 仅在强制同步时提示统计推送，避免打扰
       if (force) syncResultMessages.push("本地统计已推送");
@@ -190,6 +193,7 @@ export async function performSync(force = false) {
         newDataToSave.stats_timestamp = remoteStatsObj.stats_timestamp;
 
         statsChanged = true;
+        statsPulled = true;
         if (force) syncResultMessages.push("云端统计已拉取");
       }
     }
@@ -202,10 +206,29 @@ export async function performSync(force = false) {
 
     // 6. 保存到本地 Storage (如果从云端拉取了数据)
     if (newDataToSave) {
-      // 云端旧文件也可能包含历史拖拽产生的 null，保存前统一修复。
-      newDataToSave = repairAppData(newDataToSave).data;
-      // 确保时间戳也是最新的（虽然上面赋值了，再确认一次）
-      await chrome.storage.local.set({ smartNavData: newDataToSave });
+      const { smartNavData: latestStoredData } = await chrome.storage.local.get("smartNavData");
+      const mergeResult = mergePulledData({
+        latestData: latestStoredData,
+        pulledData: newDataToSave,
+        initialConfigTimestamp: localConfigTs,
+        initialStatsTimestamp: localStatsTs,
+        configPulled,
+        statsPulled,
+      });
+      newDataToSave = mergeResult.data;
+
+      if (mergeResult.configApplied || mergeResult.statsApplied) {
+        await chrome.storage.local.set({ smartNavData: newDataToSave });
+      }
+
+      if (configPulled && !mergeResult.configApplied) {
+        configChanged = false;
+        syncResultMessages.push("同步期间本地配置已更新，已保留本地版本");
+      }
+      if (statsPulled && !mergeResult.statsApplied) {
+        statsChanged = false;
+        if (force) syncResultMessages.push("同步期间本地统计已更新，已保留本地版本");
+      }
 
       if (configChanged) {
         // Config 变更极大可能影响界面（Tabs/Icons），需要刷新
@@ -230,6 +253,7 @@ export async function performSync(force = false) {
     if (force) {
       notifyFrontend("toast", statusMsg);
     }
+    return { skipped: false, message: statusMsg };
   } catch (error) {
     console.error("Sync Error:", error);
     // 获取最新的 settings 以避免覆盖

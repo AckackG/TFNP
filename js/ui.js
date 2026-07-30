@@ -1,8 +1,9 @@
 import * as DOM from "./dom.js";
 import { state, saveData } from "./state.js";
-import { getFaviconUrl } from "./utils.js";
+import { normalizeUrl, setFaviconImageSource } from "./utils.js";
 
 export const render = () => {
+  disposeTooltips();
   renderTabs();
   renderTabContents();
   initTooltips();
@@ -43,12 +44,17 @@ export const renderTabContents = () => {
     tab.icons.sort((a, b) => a.order - b.order);
     tab.icons.forEach((icon) => {
       const item = document.createElement("a");
-      item.href = icon.url;
+      const safeUrl = normalizeUrl(icon.url);
+      item.href = safeUrl || "#";
       item.className = "icon-item";
       item.dataset.iconId = icon.id;
       item.dataset.bsToggle = "tooltip";
       item.dataset.bsPlacement = "bottom";
       item.title = icon.description || icon.url;
+      if (!safeUrl) {
+        item.dataset.invalidUrl = "true";
+        item.title = "此网址无效或不安全，请右键编辑。";
+      }
 
       // 用 DOM API 而非 innerHTML 拼接，避免 name/url 中的 HTML 被解析（尤其是导入的数据）
       const wrapper = document.createElement("div");
@@ -58,7 +64,7 @@ export const renderTabContents = () => {
       }
 
       const img = document.createElement("img");
-      img.src = getFaviconUrl(icon.faviconCache);
+      setFaviconImageSource(img, icon.faviconCache);
       img.alt = `${icon.name} favicon`;
       wrapper.appendChild(img);
 
@@ -90,14 +96,15 @@ export const renderTabContents = () => {
   });
 };
 
+const disposeTooltips = () => {
+  document.querySelectorAll('[data-bs-toggle="tooltip"]').forEach((element) => {
+    bootstrap.Tooltip.getInstance(element)?.dispose();
+  });
+};
+
 const initTooltips = () => {
-  const tooltipTriggerList = [].slice.call(document.querySelectorAll('[data-bs-toggle="tooltip"]'));
-  tooltipTriggerList.map(function (tooltipTriggerEl) {
-    const tooltip = bootstrap.Tooltip.getInstance(tooltipTriggerEl);
-    if (tooltip) {
-      tooltip.dispose();
-    }
-    return new bootstrap.Tooltip(tooltipTriggerEl);
+  document.querySelectorAll('[data-bs-toggle="tooltip"]').forEach((tooltipTriggerEl) => {
+    new bootstrap.Tooltip(tooltipTriggerEl);
   });
 };
 

@@ -28,7 +28,8 @@ chrome.storage.onChanged.addListener((changes, namespace) => {
 
   const newSettings = changes.sync_settings.newValue;
   if (newSettings && newSettings.enabled) {
-    chrome.alarms.create("webdav_sync", { periodInMinutes: parseInt(newSettings.interval) || 30 });
+    const interval = Math.max(5, Number.parseInt(newSettings.interval, 10) || 30);
+    chrome.alarms.create("webdav_sync", { periodInMinutes: interval });
     console.log("Sync alarm created.");
   } else {
     chrome.alarms.clear("webdav_sync");
@@ -38,14 +39,21 @@ chrome.storage.onChanged.addListener((changes, namespace) => {
 
 chrome.alarms.onAlarm.addListener((alarm) => {
   if (alarm.name === "webdav_sync") {
-    performSync(false);
+    // performSync 已记录错误状态，这里捕获 Promise，避免 Service Worker 出现未处理拒绝。
+    performSync(false).catch(() => {});
   }
 });
 
 chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
   if (request.action === "trigger_sync_now") {
-    performSync(true)
-      .then(() => sendResponse({ success: true }))
+    performSync(request.force !== false)
+      .then((result) => {
+        if (result?.skipped && result.reason === "in_progress") {
+          sendResponse({ success: false, error: "已有同步任务正在进行，请稍后再试。" });
+          return;
+        }
+        sendResponse({ success: true, message: result?.message });
+      })
       .catch((err) => sendResponse({ success: false, error: err.message }));
     return true; // Keep channel open
   }
@@ -56,6 +64,6 @@ chrome.runtime.onStartup.addListener(async () => {
   const { sync_settings } = await chrome.storage.local.get("sync_settings");
   if (sync_settings && sync_settings.enabled) {
     console.log("Browser startup: Triggering sync...");
-    performSync(false);
+    performSync(false).catch(() => {});
   }
 });

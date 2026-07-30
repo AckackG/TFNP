@@ -79,6 +79,6 @@ export const syncIntervalInput = document.getElementById("syncInterval");
 export const syncStatusMsg = document.getElementById("syncStatusMsg");
 export const syncLastCheckMsg = document.getElementById("syncLastCheckMsg");
 export const syncLastSuccessMsg = document.getElementById("syncLastSuccessMsg");
-export const toastContainer = document.getElementById("toastContainer");
+export const toastContainer = document.getElementById("toast-container");
 export const triggerSyncBtn = document.getElementById("triggerSyncBtn");
 export const saveSyncSettingsBtn = document.getElementById("saveSyncSettingsBtn");

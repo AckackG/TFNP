@@ -1,14 +1,23 @@
 import * as DOM from "./dom.js";
 import { state, saveData, saveSearchEnginePreference } from "./state.js";
 import { render } from "./ui.js";
-import { abortFaviconFetch, fetchFavicon, normalizeUrl, getFaviconUrl } from "./utils.js";
+import {
+  abortFaviconFetch,
+  fetchFavicon,
+  normalizeUrl,
+  setFaviconImageSource,
+} from "./utils.js";
 import { SEARCH_ENGINES, DEFAULT_FAVICON, BORDER_COLORS } from "./constants.js";
 import { repairAppData } from "./dataRepair.js";
 
 const normalizeImportedDataUrls = (data) => {
   data.config?.tabs?.forEach((tab) => {
     tab.icons?.forEach((icon) => {
-      icon.url = normalizeUrl(icon.url);
+      const normalizedUrl = normalizeUrl(icon.url);
+      if (!normalizedUrl) {
+        throw new Error(`备份中包含无效或不安全的网址：${icon.name || "未命名网站"}`);
+      }
+      icon.url = normalizedUrl;
     });
   });
   return data;
@@ -54,8 +63,9 @@ export const initializeModalUIs = () => {
 export const performSearch = () => {
   const query = DOM.searchInput.value.trim();
   if (query) {
-    const searchUrl = SEARCH_ENGINES[state.currentSearchEngine] + encodeURIComponent(query);
-    window.open(searchUrl, "_blank");
+    const engineUrl = SEARCH_ENGINES[state.currentSearchEngine] || SEARCH_ENGINES.google;
+    const searchUrl = engineUrl + encodeURIComponent(query);
+    window.open(searchUrl, "_blank", "noopener");
   }
 };
 
@@ -104,7 +114,7 @@ export const showEditIconModal = (iconId, tabId) => {
     DOM.urlInput.value = icon.url;
     DOM.nameInput.value = icon.name;
     DOM.descriptionInput.value = icon.description;
-    DOM.faviconPreview.src = getFaviconUrl(icon.faviconCache);
+    setFaviconImageSource(DOM.faviconPreview, icon.faviconCache);
     DOM.faviconPreview.dataset.faviconCache = icon.faviconCache || DEFAULT_FAVICON;
     DOM.faviconPreview.classList.remove("d-none");
     DOM.faviconSpinner.classList.add("d-none");
@@ -142,6 +152,12 @@ export const handleIconFormSubmit = async (e) => {
   abortFaviconFetch();
   const id = DOM.iconIdInput.value;
   const url = normalizeUrl(DOM.urlInput.value);
+  if (!url) {
+    DOM.urlInput.setCustomValidity("请输入有效且安全的网址。");
+    DOM.urlInput.reportValidity();
+    return;
+  }
+  DOM.urlInput.setCustomValidity("");
   const name = DOM.nameInput.value;
   const description = DOM.descriptionInput.value;
   const tab = state.appData.config.tabs.find((t) => t.id === state.activeTabId);
@@ -185,8 +201,8 @@ export const handleDeleteIcon = async () => {
     tab.icons = tab.icons.filter((i) => i.id !== id);
     delete state.appData.statistics.iconStats[id];
 
-    // 标识为 'config' 变更
-    await saveData("config");
+    // 配置和对应统计都发生了变化，确保两部分都会同步到云端。
+    await saveData("both");
     render();
     DOM.iconModal.hide();
   }
@@ -274,8 +290,7 @@ export const renderTabManagementList = () => {
         if (state.activeTabId === tabId) {
           state.activeTabId = state.appData.config.tabs[0].id;
         }
-        // 标识为 'config' 变更
-        await saveData("config");
+        await saveData("both");
         render();
         renderTabManagementList();
       }
@@ -321,6 +336,8 @@ export const handleAddTab = async () => {
 
 // --- Statistics ---
 export const recordClick = async (iconId) => {
+  if (!iconId) return;
+
   const stats = state.appData.statistics.iconStats;
   if (!stats[iconId]) {
     stats[iconId] = { totalClicks: 0 };
@@ -351,7 +368,7 @@ const renderStatsList = (listElement, data) => {
     rank.className = "me-2";
     rank.textContent = `${index + 1}.`;
     const image = document.createElement("img");
-    image.src = getFaviconUrl(item.faviconCache);
+    setFaviconImageSource(image, item.faviconCache);
     image.alt = item.name;
     const name = document.createElement("span");
     name.textContent = item.name;
@@ -463,13 +480,15 @@ export const performWebsiteSearch = () => {
 
   filteredIcons.forEach((icon) => {
     const item = document.createElement("a");
-    item.href = icon.url;
+    const safeUrl = normalizeUrl(icon.url);
+    item.href = safeUrl || "#";
     item.target = "_blank";
+    item.rel = "noopener noreferrer";
     item.className =
       "list-group-item list-group-item-action d-flex align-items-center website-search-item";
 
     const image = document.createElement("img");
-    image.src = getFaviconUrl(icon.faviconCache);
+    setFaviconImageSource(image, icon.faviconCache);
     image.alt = `${icon.name} favicon`;
 
     const details = document.createElement("div");
@@ -483,12 +502,20 @@ export const performWebsiteSearch = () => {
     details.append(name, url);
     item.append(image, details);
     item.addEventListener("click", (e) => {
+      if (!safeUrl) {
+        e.preventDefault();
+        return;
+      }
       recordClick(icon.id);
       DOM.websiteSearchModal.hide();
     });
 
     item.addEventListener("auxclick", (e) => {
       if (e.button === 1) {
+        if (!safeUrl) {
+          e.preventDefault();
+          return;
+        }
         recordClick(icon.id);
       }
     });
@@ -593,6 +620,7 @@ export const handleMergeImport = async () => {
   const importedData = state.importedData;
   const localData = state.appData;
   let changesMade = false;
+  let statsChanged = false;
 
   const localUrls = new Set(
     localData.config.tabs.flatMap((t) => t.icons).map((i) => normalizeUrl(i.url))
@@ -614,21 +642,28 @@ export const handleMergeImport = async () => {
 
     importedTab.icons.forEach((importedIcon) => {
       if (!localUrls.has(normalizeUrl(importedIcon.url))) {
+        const newIconId = `icon-${Date.now()}-${Math.random()}`;
         const newIcon = {
           ...importedIcon,
-          id: `icon-${Date.now()}-${Math.random()}`,
+          id: newIconId,
           order: localTab.icons.length,
         };
         localTab.icons.push(newIcon);
         localUrls.add(normalizeUrl(newIcon.url));
+
+        const importedStats = importedData.statistics.iconStats[importedIcon.id];
+        if (importedStats) {
+          localData.statistics.iconStats[newIconId] = { ...importedStats };
+          statsChanged = true;
+        }
         changesMade = true;
       }
     });
   });
 
   if (changesMade) {
-    // 标识为 'config' 变更
-    await saveData("config");
+    // 若带入了点击统计，同时更新两类时间戳，避免云端漏掉导入的统计。
+    await saveData(statsChanged ? "both" : "config");
     alert("合并成功！页面将刷新。");
     location.reload();
   } else {
@@ -644,12 +679,7 @@ export const handleOverwriteImport = async () => {
   // Update state
   state.appData = state.importedData;
 
-  // CRITICAL: Force update the timestamp to now so Sync sees this as a new change
-  state.appData.update_timestamp = Date.now();
-  state.appData.stats_timestamp = Date.now(); // 同时也重置统计时间戳
-
-  // 标识为 'config' 变更
-  await saveData("config");
+  await saveData("both");
   alert("覆盖成功！页面将刷新。");
   state.importedData = null;
   DOM.importMergeModal.hide();
@@ -708,62 +738,92 @@ export const showSyncSettingsModal = async () => {
 };
 
 export const saveSyncSettings = async () => {
-  const settings = {
-    enabled: DOM.syncEnabledInput.checked,
-    server_url: DOM.syncServerUrlInput.value.trim(),
-    username: DOM.syncUsernameInput.value.trim(),
-    password: DOM.syncPasswordInput.value,
-    interval: parseInt(DOM.syncIntervalInput.value) || 30,
-    last_sync_time: null,
-    last_sync_status: null,
-  };
-
-  await chrome.storage.local.set({ sync_settings: settings });
-  alert("设置已保存！自动同步将在后台运行。");
-  DOM.syncSettingsModal.hide();
+  try {
+    const settings = await getSyncSettingsFromForm();
+    await chrome.storage.local.set({ sync_settings: settings });
+    alert("设置已保存！自动同步将在后台运行。");
+    DOM.syncSettingsModal.hide();
+  } catch (error) {
+    alert(error.message);
+  }
 };
 
 export const handleTriggerSync = async () => {
-  // Save temporary settings logic remains same...
-  const tempSettings = {
-    enabled: DOM.syncEnabledInput.checked,
-    server_url: DOM.syncServerUrlInput.value.trim(),
-    username: DOM.syncUsernameInput.value.trim(),
-    password: DOM.syncPasswordInput.value,
-    interval: parseInt(DOM.syncIntervalInput.value) || 30,
-  };
-  await chrome.storage.local.set({ sync_settings: tempSettings });
+  try {
+    const settings = await getSyncSettingsFromForm({ requireCredentials: true });
+    await chrome.storage.local.set({ sync_settings: settings });
 
-  DOM.triggerSyncBtn.disabled = true;
-  DOM.triggerSyncBtn.textContent = "同步中...";
-  DOM.syncStatusMsg.classList.add("d-none"); // Hide previous status
+    DOM.triggerSyncBtn.disabled = true;
+    DOM.triggerSyncBtn.textContent = "同步中...";
+    DOM.syncStatusMsg.classList.add("d-none");
 
-  chrome.runtime.sendMessage({ action: "trigger_sync_now" }, (response) => {
+    const response = await chrome.runtime.sendMessage({ action: "trigger_sync_now" });
+
     DOM.triggerSyncBtn.disabled = false;
     DOM.triggerSyncBtn.textContent = "立即同步";
 
-    // Re-fetch settings to get updated timestamps
-    chrome.storage.local.get("sync_settings").then(({ sync_settings }) => {
-      if (sync_settings) {
-        if (sync_settings.last_check_time)
-          DOM.syncLastCheckMsg.textContent = new Date(
-            sync_settings.last_check_time
-          ).toLocaleString();
-        if (sync_settings.last_sync_success_time)
-          DOM.syncLastSuccessMsg.textContent = new Date(
-            sync_settings.last_sync_success_time
-          ).toLocaleString();
-      }
-    });
+    const { sync_settings } = await chrome.storage.local.get("sync_settings");
+    if (sync_settings?.last_check_time) {
+      DOM.syncLastCheckMsg.textContent = new Date(
+        sync_settings.last_check_time
+      ).toLocaleString();
+    }
+    if (sync_settings?.last_sync_success_time) {
+      DOM.syncLastSuccessMsg.textContent = new Date(
+        sync_settings.last_sync_success_time
+      ).toLocaleString();
+    }
 
     if (response && response.success) {
-      DOM.syncStatusMsg.textContent = `同步成功！`;
+      DOM.syncStatusMsg.textContent = "同步成功！";
       DOM.syncStatusMsg.className = "alert alert-success mt-3";
-      DOM.syncStatusMsg.classList.remove("d-none");
     } else {
       DOM.syncStatusMsg.textContent = `同步失败: ${response ? response.error : "未知错误"}`;
       DOM.syncStatusMsg.className = "alert alert-danger mt-3";
-      DOM.syncStatusMsg.classList.remove("d-none");
     }
-  });
+  } catch (error) {
+    DOM.syncStatusMsg.textContent = `同步失败: ${error.message || "未知错误"}`;
+    DOM.syncStatusMsg.className = "alert alert-danger mt-3";
+  } finally {
+    DOM.triggerSyncBtn.disabled = false;
+    DOM.triggerSyncBtn.textContent = "立即同步";
+  }
+};
+
+const getSyncSettingsFromForm = async ({ requireCredentials = false } = {}) => {
+  const { sync_settings: existingSettings } = await chrome.storage.local.get("sync_settings");
+  const enabled = DOM.syncEnabledInput.checked;
+  const serverUrl = DOM.syncServerUrlInput.value.trim();
+  const username = DOM.syncUsernameInput.value.trim();
+  const password = DOM.syncPasswordInput.value;
+  const interval = Number.parseInt(DOM.syncIntervalInput.value, 10);
+
+  if (!Number.isInteger(interval) || interval < 5) {
+    throw new Error("同步间隔必须是至少 5 分钟的整数。");
+  }
+
+  if (serverUrl) {
+    let parsedUrl;
+    try {
+      parsedUrl = new URL(serverUrl);
+    } catch {
+      throw new Error("WebDAV 服务器地址无效。");
+    }
+    if (!["http:", "https:"].includes(parsedUrl.protocol)) {
+      throw new Error("WebDAV 服务器地址必须使用 HTTP 或 HTTPS。");
+    }
+  }
+
+  if ((enabled || requireCredentials) && (!serverUrl || !username || !password)) {
+    throw new Error("请完整填写服务器地址、用户名和密码。");
+  }
+
+  return {
+    ...(existingSettings || {}),
+    enabled,
+    server_url: serverUrl,
+    username,
+    password,
+    interval,
+  };
 };

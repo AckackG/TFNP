@@ -3,6 +3,15 @@
  * 用于处理与 WebDAV 服务器的底层通信
  * 集成 Gzip 压缩/解压功能
  */
+export const encodeBasicAuth = (username, password) => {
+  const bytes = new TextEncoder().encode(`${username}:${password}`);
+  let binary = "";
+  bytes.forEach((byte) => {
+    binary += String.fromCharCode(byte);
+  });
+  return btoa(binary);
+};
+
 export class WebDAVClient {
   /**
    * @param {string} url - 服务器地址 (e.g. https://dav.jianguoyun.com/dav/)
@@ -19,8 +28,7 @@ export class WebDAVClient {
   }
 
   get headers() {
-    // 提示：如果用户名密码含中文，此处可能需要 encodeURIComponent 或其他处理
-    const token = btoa(`${this.username}:${this.password}`);
+    const token = encodeBasicAuth(this.username, this.password);
     return {
       Authorization: `Basic ${token}`,
       "Content-Type": "application/json",

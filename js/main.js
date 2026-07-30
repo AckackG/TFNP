@@ -70,6 +70,9 @@ const setupEventListeners = () => {
       }
     }
   });
+  DOM.urlInput.addEventListener("input", () => {
+    DOM.urlInput.setCustomValidity("");
+  });
 
   // Move Icon Logic
   DOM.moveIconBtn.addEventListener("mouseenter", () => {
@@ -157,23 +160,28 @@ const setupEventListeners = () => {
       e.preventDefault();
       return;
     }
+    if (iconItem.dataset.invalidUrl === "true") {
+      e.preventDefault();
+      return;
+    }
     Handlers.recordClick(iconItem.dataset.iconId);
   });
 
   DOM.tabContentContainer.addEventListener("auxclick", (e) => {
     const iconItem = e.target.closest(".icon-item");
-    if (!iconItem) return;
+    if (!iconItem || iconItem.classList.contains("add-icon-button")) return;
 
     if (e.button === 1 && !DOM.editModeSwitch.checked) {
       e.preventDefault();
+      if (iconItem.dataset.invalidUrl === "true") return;
       Handlers.recordClick(iconItem.dataset.iconId);
-      window.open(iconItem.href, "_blank");
+      window.open(iconItem.href, "_blank", "noopener");
     }
   });
 
   DOM.tabContentContainer.addEventListener("contextmenu", (e) => {
     const iconItem = e.target.closest(".icon-item");
-    if (!iconItem) return;
+    if (!iconItem || iconItem.classList.contains("add-icon-button")) return;
 
     e.preventDefault();
     const tabId = iconItem.closest(".tab-pane").dataset.tabId;
@@ -208,8 +216,7 @@ chrome.runtime.onMessage.addListener(async (request) => {
 
 // Helper function to create and show a toast dynamically
 const showToast = (message) => {
-  const toastContainer = document.getElementById("toast-container");
-  if (!toastContainer) return;
+  if (!DOM.toastContainer) return;
 
   const toastEl = document.createElement("div");
   toastEl.className = "toast align-items-center text-white bg-success border-0";
@@ -230,7 +237,7 @@ const showToast = (message) => {
   content.append(body, closeButton);
   toastEl.appendChild(content);
 
-  toastContainer.appendChild(toastEl);
+  DOM.toastContainer.appendChild(toastEl);
   const toast = new bootstrap.Toast(toastEl, { delay: 5000 });
   toast.show();
 

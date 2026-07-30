@@ -1,7 +1,10 @@
 import * as DOM from "./dom.js";
 import { CHROME_FAVICON_PREFIX, DEFAULT_FAVICON } from "./constants.js";
 
-const URL_WITH_SCHEME_RE = /^[a-z][a-z\d+.-]*:\/\//i;
+const URL_SCHEME_RE = /^[a-z][a-z\d+.-]*:/i;
+const HOST_PORT_WITHOUT_SCHEME_RE =
+  /^(?:localhost|\[[0-9a-f:]+\]|[^/?#:\s]+(?:\.[^/?#:\s]+)+):\d+(?:[/?#]|$)/i;
+const BLOCKED_URL_PROTOCOLS = new Set(["javascript:", "data:", "vbscript:"]);
 let faviconAbortController = null;
 
 const resolveChromeFaviconUrl = (pageUrl) =>
@@ -17,6 +20,15 @@ export const getFaviconUrl = (faviconCache) => {
   }
 
   return faviconCache;
+};
+
+export const setFaviconImageSource = (image, faviconCache) => {
+  const fallbackUrl = getFaviconUrl(DEFAULT_FAVICON);
+  image.onerror = () => {
+    image.onerror = null;
+    image.src = fallbackUrl;
+  };
+  image.src = getFaviconUrl(faviconCache);
 };
 
 const getUrlInfo = (url) => {
@@ -80,7 +92,7 @@ export const fetchFavicon = async (url) => {
   const setFavicon = (faviconCache) => {
     if (!signal.aborted) {
       DOM.faviconPreview.dataset.faviconCache = faviconCache;
-      DOM.faviconPreview.src = getFaviconUrl(faviconCache);
+      setFaviconImageSource(DOM.faviconPreview, faviconCache);
       DOM.faviconSpinner.classList.add("d-none");
       DOM.faviconPreview.classList.remove("d-none");
     }
@@ -129,10 +141,16 @@ export const normalizeUrl = (url) => {
   const trimmedUrl = url.trim();
   if (!trimmedUrl) return "";
 
-  const candidate = URL_WITH_SCHEME_RE.test(trimmedUrl) ? trimmedUrl : `https://${trimmedUrl}`;
+  const hasExplicitScheme =
+    URL_SCHEME_RE.test(trimmedUrl) && !HOST_PORT_WITHOUT_SCHEME_RE.test(trimmedUrl);
+  const candidate = hasExplicitScheme ? trimmedUrl : `https://${trimmedUrl}`;
 
   try {
     const parsed = new URL(candidate);
+
+    if (BLOCKED_URL_PROTOCOLS.has(parsed.protocol)) {
+      return "";
+    }
 
     if (!["http:", "https:"].includes(parsed.protocol)) {
       return trimmedUrl.replace(/[\\/]+$/g, "");
@@ -155,7 +173,7 @@ export const normalizeUrl = (url) => {
 
     return parsed.toString();
   } catch (error) {
-    return trimmedUrl.replace(/[\\/]+$/g, "");
+    return "";
   }
 };
 

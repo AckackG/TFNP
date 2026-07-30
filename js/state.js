@@ -1,5 +1,6 @@
 import { debounce } from "./utils.js";
 import { repairAppData } from "./dataRepair.js";
+import { SEARCH_ENGINES } from "./constants.js";
 
 // 确保引入 debounce
 
@@ -7,7 +8,7 @@ import { repairAppData } from "./dataRepair.js";
 // 延迟 2 秒执行，给用户连续操作留出缓冲
 // 此触发器现在仅用于配置变更 (Config)，统计变更不触发此逻辑
 const debouncedAutoSync = debounce(() => {
-  chrome.runtime.sendMessage({ action: "trigger_sync_now" }).catch(() => {
+  chrome.runtime.sendMessage({ action: "trigger_sync_now", force: false }).catch(() => {
     // 忽略错误，通常是因为扩展上下文失效或后台未就绪
   });
 }, 2000);
@@ -57,20 +58,28 @@ export const loadData = async () => {
   }
 
   // Handle search engine preference
-  if (result.searchEngine) {
+  if (
+    result.searchEngine &&
+    Object.prototype.hasOwnProperty.call(SEARCH_ENGINES, result.searchEngine)
+  ) {
     state.currentSearchEngine = result.searchEngine;
+  } else {
+    state.currentSearchEngine = "google";
   }
 };
 
 /**
  * 保存数据到本地存储
- * @param {string} type - 'config' (配置变更) 或 'stats' (统计/点击变更)。默认为 'config' 以兼容旧调用。
+ * @param {string} type - 'config'、'stats' 或 'both'。默认为 'config' 以兼容旧调用。
  */
 export const saveData = async (type = "config") => {
   const now = Date.now();
 
   // 根据变更类型更新对应的时间戳
-  if (type === "config") {
+  if (type === "both") {
+    state.appData.update_timestamp = now;
+    state.appData.stats_timestamp = now;
+  } else if (type === "config") {
     state.appData.update_timestamp = now;
   } else if (type === "stats") {
     state.appData.stats_timestamp = now;
@@ -84,7 +93,7 @@ export const saveData = async (type = "config") => {
   // --- MODIFIED: Trigger auto-sync logic ---
   // 仅当配置 (config) 变更时触发自动同步防抖
   // 统计数据 (stats) 变更不触发自动同步，仅依赖定时任务、浏览器启动或手动触发
-  if (type === "config") {
+  if (type === "config" || type === "both") {
     chrome.storage.local.get("sync_settings").then(({ sync_settings }) => {
       if (sync_settings && sync_settings.enabled) {
         console.log("Config saved, triggering auto-sync...");
