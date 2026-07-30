@@ -1,4 +1,5 @@
 import { debounce } from "./utils.js";
+import { repairAppData } from "./dataRepair.js";
 
 // 确保引入 debounce
 
@@ -24,31 +25,18 @@ export const loadData = async () => {
   const result = await chrome.storage.local.get(["smartNavData", "searchEngine", "activeTabId"]);
   // Handle main app data
   if (result.smartNavData) {
-    state.appData = result.smartNavData;
+    const repairResult = repairAppData(result.smartNavData);
+    state.appData = repairResult.data;
 
-    // 兜底：确保核心结构存在，兼容老版本 / 损坏数据，避免直接崩溃白屏
-    if (!state.appData.config || typeof state.appData.config !== "object") {
-      state.appData.config = { tabs: [] };
-    }
-    if (!Array.isArray(state.appData.config.tabs)) {
-      state.appData.config.tabs = [];
-    }
-    if (!state.appData.statistics || typeof state.appData.statistics !== "object") {
-      state.appData.statistics = { iconStats: {} };
-    }
-    if (!state.appData.statistics.iconStats) {
-      state.appData.statistics.iconStats = {};
+    if (repairResult.changed) {
+      // 修复只恢复结构，不更新时间戳或触发自动同步，避免抢在较新的云端数据前面。
+      await chrome.storage.local.set({ smartNavData: state.appData });
+      console.warn("已自动修复主页数据", {
+        removedTabs: repairResult.removedTabs,
+        removedIcons: repairResult.removedIcons,
+      });
     }
 
-    // 初始化新的统计时间戳，如果不存在则同步当前主时间戳或置0
-    if (!state.appData.stats_timestamp) {
-      state.appData.stats_timestamp = state.appData.update_timestamp || 0;
-    }
-
-    // 若标签页为空（异常数据），补一个默认主页，保证界面可用
-    if (state.appData.config.tabs.length === 0) {
-      state.appData.config.tabs.push({ id: `tab-${Date.now()}`, name: "主页", order: 0, icons: [] });
-    }
     // 恢复上次选中的标签页（本地设置，不参与同步）；若已失效则回退到第一个
     const tabs = state.appData.config.tabs;
     state.activeTabId = tabs.some((t) => t.id === result.activeTabId)

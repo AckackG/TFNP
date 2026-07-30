@@ -3,6 +3,7 @@ import { state, saveData, saveSearchEnginePreference } from "./state.js";
 import { render } from "./ui.js";
 import { abortFaviconFetch, fetchFavicon, normalizeUrl, getFaviconUrl } from "./utils.js";
 import { SEARCH_ENGINES, DEFAULT_FAVICON, BORDER_COLORS } from "./constants.js";
+import { repairAppData } from "./dataRepair.js";
 
 const normalizeImportedDataUrls = (data) => {
   data.config?.tabs?.forEach((tab) => {
@@ -93,6 +94,8 @@ export const showAddIconModal = () => {
 
 export const showEditIconModal = (iconId, tabId) => {
   const tab = state.appData.config.tabs.find((t) => t.id === tabId);
+  if (!tab) return;
+
   const icon = tab.icons.find((i) => i.id === iconId);
   if (icon) {
     DOM.iconForm.reset();
@@ -112,9 +115,14 @@ export const showEditIconModal = (iconId, tabId) => {
 
     const color = icon.borderColor || "transparent";
     DOM.borderColorSelector.querySelector(".selected")?.classList.remove("selected");
-    DOM.borderColorSelector.querySelector(`[data-color="${color}"]`).classList.add("selected");
-    if (color !== "transparent") {
-      DOM.faviconPreview.style.border = `3px solid ${color}`;
+    const colorOption =
+      Array.from(DOM.borderColorSelector.querySelectorAll(".color-option")).find(
+        (option) => option.dataset.color === color
+      ) || DOM.borderColorSelector.querySelector('[data-color="transparent"]');
+    colorOption?.classList.add("selected");
+    const selectedColor = colorOption?.dataset.color || "transparent";
+    if (selectedColor !== "transparent") {
+      DOM.faviconPreview.style.border = `3px solid ${selectedColor}`;
       DOM.faviconPreview.style.borderRadius = "8px";
       DOM.faviconPreview.style.padding = "2px";
       DOM.faviconPreview.style.backgroundColor = "rgba(255, 255, 255, 0.1)";
@@ -229,11 +237,15 @@ export const renderTabManagementList = () => {
     const item = document.createElement("li");
     item.className =
       "list-group-item d-flex justify-content-between align-items-center tab-management-item";
-    item.innerHTML = `<div class="d-flex align-items-center flex-grow-1"> <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" class="bi bi-grip-vertical me-2" viewBox="0 0 16 16" style="cursor: grab;"><path d="M7 2a1 1 0 1 1-2 0 1 1 0 0 1 2 0zm3 0a1 1 0 1 1-2 0 1 1 0 0 1 2 0zM7 5a1 1 0 1 1-2 0 1 1 0 0 1 2 0zm3 0a1 1 0 1 1-2 0 1 1 0 0 1 2 
-0zM7 8a1 1 0 1 1-2 0 1 1 0 0 1 2 0zm3 0a1 1 0 1 1-2 0 1 1 0 0 1 2 0zm-3 3a1 1 0 1 1-2 0 1 1 0 0 1 2 0zm3 0a1 1 0 1 1-2 0 1 1 0 0 1 2 0zm-3 3a1 1 0 1 1-2 0 1 1 0 0 1 2 0zm3 0a1 1 0 1 1-2 0 1 1 0 0 1 2 0z"/></svg> <input type="text" class="form-control" value="${tab.name}" data-tab-id="${tab.id}"> </div> <button class="btn btn-sm btn-outline-danger ms-2" data-tab-id="${tab.id}"> <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" class="bi bi-trash" viewBox="0 0 
-16 16"><path d="M5.5 5.5A.5.5 0 0 1 6 6v6a.5.5 0 0 1-1 0V6a.5.5 0 0 1 .5-.5zm2.5 0a.5.5 0 0 1 .5.5v6a.5.5 0 0 1-1 0V6a.5.5 0 0 1 .5-.5zm3 .5a.5.5 0 0 0-1 0v6a.5.5 0 0 0 1 0V6z"/><path fill-rule="evenodd" d="M14.5 3a1 1 0 0 1-1 1H13v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V4h-.5a1 1 0 0 1-1-1V2a1 1 0 0 1 1-1H6a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1h3.5a1 1 0 0 1 1 1v1zM4.118 4 4 4.059V13a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1V4.059L11.882 4H4.118zM2.5 3V2h11v1h-11z"/></svg> </button>`;
+    item.innerHTML = `<div class="d-flex align-items-center flex-grow-1"> <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" class="bi bi-grip-vertical me-2" viewBox="0 0 16 16" style="cursor: grab;"><path d="M7 2a1 1 0 1 1-2 0 1 1 0 0 1 2 0zm3 0a1 1 0 1 1-2 0 1 1 0 0 1 2 0zM7 5a1 1 0 1 1-2 0 1 1 0 0 1 2 0zm3 0a1 1 0 1 1-2 0 1 1 0 0 1 2 0zM7 8a1 1 0 1 1-2 0 1 1 0 0 1 2 0zm3 0a1 1 0 1 1-2 0 1 1 0 0 1 2 0zm-3 3a1 1 0 1 1-2 0 1 1 0 0 1 2 0zm3 0a1 1 0 1 1-2 0 1 1 0 0 1 2 0zm-3 3a1 1 0 1 1-2 0 1 1 0 0 1 2 0zm3 0a1 1 0 1 1-2 0 1 1 0 0 1 2 0z"/></svg> <input type="text" class="form-control"> </div> <button class="btn btn-sm btn-outline-danger ms-2"> <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" class="bi bi-trash" viewBox="0 0 16 16"><path d="M5.5 5.5A.5.5 0 0 1 6 6v6a.5.5 0 0 1-1 0V6a.5.5 0 0 1 .5-.5zm2.5 0a.5.5 0 0 1 .5.5v6a.5.5 0 0 1-1 0V6a.5.5 0 0 1 .5-.5zm3 .5a.5.5 0 0 0-1 0v6a.5.5 0 0 0 1 0V6z"/><path fill-rule="evenodd" d="M14.5 3a1 1 0 0 1-1 1H13v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V4h-.5a1 1 0 0 1-1-1V2a1 1 0 0 1 1-1H6a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1h3.5a1 1 0 0 1 1 1v1zM4.118 4 4 4.059V13a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1V4.059L11.882 4H4.118zM2.5 3V2h11v1h-11z"/></svg> </button>`;
 
-    item.querySelector("input").addEventListener("change", async (e) => {
+    const nameInput = item.querySelector("input");
+    const deleteButton = item.querySelector("button");
+    nameInput.value = tab.name;
+    nameInput.dataset.tabId = tab.id;
+    deleteButton.dataset.tabId = tab.id;
+
+    nameInput.addEventListener("change", async (e) => {
       const tabId = e.target.dataset.tabId;
       const newName = e.target.value.trim();
       if (newName) {
@@ -245,7 +257,7 @@ export const renderTabManagementList = () => {
       }
     });
 
-    item.querySelector("button").addEventListener("click", async (e) => {
+    deleteButton.addEventListener("click", async (e) => {
       if (state.appData.config.tabs.length <= 1) {
         alert("必须至少保留一个标签页。");
         return;
@@ -333,11 +345,22 @@ const renderStatsList = (listElement, data) => {
     const li = document.createElement("li");
     li.className =
       "list-group-item d-flex justify-content-between align-items-center stats-list-item";
-    li.innerHTML = `<div> <span class="me-2">${index + 1}.</span> <img src="${getFaviconUrl(
-      item.faviconCache
-    )}" alt="${item.name}"> <span>${
-      item.name
-    }</span> </div> <span class="badge bg-primary rounded-pill">${item.count}</span>`;
+
+    const details = document.createElement("div");
+    const rank = document.createElement("span");
+    rank.className = "me-2";
+    rank.textContent = `${index + 1}.`;
+    const image = document.createElement("img");
+    image.src = getFaviconUrl(item.faviconCache);
+    image.alt = item.name;
+    const name = document.createElement("span");
+    name.textContent = item.name;
+    const count = document.createElement("span");
+    count.className = "badge bg-primary rounded-pill";
+    count.textContent = item.count;
+
+    details.append(rank, image, name);
+    li.append(details, count);
     listElement.appendChild(li);
   });
 };
@@ -368,7 +391,10 @@ export const generateReport = () => {
 
   DOM.statsTabSelect.innerHTML = "";
   state.appData.config.tabs.forEach((tab) => {
-    DOM.statsTabSelect.innerHTML += `<option value="${tab.id}">${tab.name}</option>`;
+    const option = document.createElement("option");
+    option.value = tab.id;
+    option.textContent = tab.name;
+    DOM.statsTabSelect.appendChild(option);
   });
 
   const updateTabStats = () => {
@@ -381,8 +407,8 @@ export const generateReport = () => {
     }
   };
 
-  DOM.statsTabSelect.removeEventListener("change", updateTabStats);
-  DOM.statsTabSelect.addEventListener("change", updateTabStats);
+  // 每次打开报告都会创建新的闭包；直接替换处理器，避免重复打开后监听器不断累积。
+  DOM.statsTabSelect.onchange = updateTabStats;
   updateTabStats();
 };
 
@@ -442,16 +468,20 @@ export const performWebsiteSearch = () => {
     item.className =
       "list-group-item list-group-item-action d-flex align-items-center website-search-item";
 
-    const safeName = document.createElement("div");
-    safeName.textContent = icon.name;
+    const image = document.createElement("img");
+    image.src = getFaviconUrl(icon.faviconCache);
+    image.alt = `${icon.name} favicon`;
 
-    item.innerHTML = `
-      <img src="${getFaviconUrl(icon.faviconCache)}" alt="${safeName.innerHTML} favicon">
-      <div class="ms-2 flex-grow-1" style="min-width: 0;">
-          <strong>${safeName.innerHTML}</strong>
-          <div class="website-url text-truncate">${icon.url}</div>
-      </div>
-    `;
+    const details = document.createElement("div");
+    details.className = "ms-2 flex-grow-1";
+    details.style.minWidth = "0";
+    const name = document.createElement("strong");
+    name.textContent = icon.name;
+    const url = document.createElement("div");
+    url.className = "website-url text-truncate";
+    url.textContent = icon.url;
+    details.append(name, url);
+    item.append(image, details);
     item.addEventListener("click", (e) => {
       recordClick(icon.id);
       DOM.websiteSearchModal.hide();
@@ -489,16 +519,21 @@ export const importData = (event) => {
   const reader = new FileReader();
   reader.onload = async (e) => {
     try {
-      const importedData = normalizeImportedDataUrls(JSON.parse(e.target.result));
+      const parsedData = JSON.parse(e.target.result);
       if (
-        !importedData.version ||
-        !importedData.config ||
-        !importedData.statistics ||
-        typeof importedData.statistics.iconStats !== "object"
+        !parsedData ||
+        typeof parsedData !== "object" ||
+        !parsedData.version ||
+        !parsedData.config ||
+        !Array.isArray(parsedData.config.tabs) ||
+        !parsedData.statistics ||
+        !parsedData.statistics.iconStats ||
+        typeof parsedData.statistics.iconStats !== "object"
       ) {
         throw new Error("无效或过时的文件格式。");
       }
 
+      const importedData = normalizeImportedDataUrls(repairAppData(parsedData).data);
       state.importedData = importedData;
 
       const newItems = [];
@@ -511,14 +546,12 @@ export const importData = (event) => {
         if (localTab) {
           importedTab.icons.forEach((importedIcon) => {
             if (!localUrls.has(normalizeUrl(importedIcon.url))) {
-              newItems.push(
-                `<li>[${localTab.name}] -> ${importedIcon.name} (${importedIcon.url})</li>`
-              );
+              newItems.push(`[${localTab.name}] -> ${importedIcon.name} (${importedIcon.url})`);
             }
           });
         } else {
           newItems.push(
-            `<li>新标签页: [${importedTab.name}] (包含 ${importedTab.icons.length} 个网站)</li>`
+            `新标签页: [${importedTab.name}] (包含 ${importedTab.icons.length} 个网站)`
           );
         }
       });
@@ -530,7 +563,12 @@ export const importData = (event) => {
       if (newItems.length > 0) {
         pElement.textContent = "检测到导入的文件中有新的网站，请选择导入方式：";
         h6Element.style.display = "";
-        DOM.importMergeList.innerHTML = newItems.join("");
+        DOM.importMergeList.innerHTML = "";
+        newItems.forEach((text) => {
+          const item = document.createElement("li");
+          item.textContent = text;
+          DOM.importMergeList.appendChild(item);
+        });
         DOM.importMergeModal.show();
       } else {
         pElement.textContent = "导入的数据与现有配置没有差异。";

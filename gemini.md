@@ -31,10 +31,10 @@ The project is organized with a clear separation of concerns.
 
 The application follows a modular, vanilla JavaScript architecture.
 
-1.  **Initialization**: `main.js` is the starting point.
-2.  **State Management**: `state.js` holds the single source of truth. Any data that changes is managed here.
-3.  **UI Rendering**: `ui.js` contains functions that take state as input and render the corresponding HTML.
-4.  **User Interaction**: `handlers.js` listens for DOM events. These handlers call functions that update the state, and then trigger a UI re-render.
+1. **Initialization**: `main.js` is the starting point.
+2. **State Management**: `state.js` holds the single source of truth. Any data that changes is managed here.
+3. **UI Rendering**: `ui.js` contains functions that take state as input and render the corresponding HTML.
+4. **User Interaction**: `handlers.js` listens for DOM events. These handlers call functions that update the state, and then trigger a UI re-render.
 
 ## Development Guidelines
 

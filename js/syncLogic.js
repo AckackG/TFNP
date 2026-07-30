@@ -1,4 +1,5 @@
 import { WebDAVClient } from "./WebDAVClient.js";
+import { repairAppData } from "./dataRepair.js";
 
 let isSyncing = false;
 
@@ -28,7 +29,7 @@ export async function performSync(force = false) {
   let syncResultMessages = [];
 
   try {
-    const { sync_settings, smartNavData: localData } = await chrome.storage.local.get([
+    const { sync_settings, smartNavData: storedLocalData } = await chrome.storage.local.get([
       "sync_settings",
       "smartNavData",
     ]);
@@ -45,6 +46,13 @@ export async function performSync(force = false) {
       !sync_settings.password
     ) {
       throw new Error("配置缺失：请检查服务器地址、用户名和密码。");
+    }
+
+    const localRepair = repairAppData(storedLocalData);
+    const localData = localRepair.data;
+    if (localRepair.changed) {
+      // 后台可能先于新标签页启动，因此同步入口也要阻止坏结构被上传。
+      await chrome.storage.local.set({ smartNavData: localData });
     }
 
     const client = new WebDAVClient(
@@ -194,6 +202,8 @@ export async function performSync(force = false) {
 
     // 6. 保存到本地 Storage (如果从云端拉取了数据)
     if (newDataToSave) {
+      // 云端旧文件也可能包含历史拖拽产生的 null，保存前统一修复。
+      newDataToSave = repairAppData(newDataToSave).data;
       // 确保时间戳也是最新的（虽然上面赋值了，再确认一次）
       await chrome.storage.local.set({ smartNavData: newDataToSave });
 

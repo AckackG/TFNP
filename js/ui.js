@@ -110,17 +110,33 @@ export const initSortable = () => {
       animation: 150,
       ghostClass: "sortable-ghost",
       disabled: !DOM.editModeSwitch.checked,
-      filter: ".add-icon-button", // <--- ADD THIS: Ignore the add button
-      onEnd: (evt) => {
+      draggable: ".icon-item:not(.add-icon-button)",
+      filter: ".add-icon-button",
+      onEnd: async () => {
         const tabId = grid.id.replace("grid-", "");
         const tab = state.appData.config.tabs.find((t) => t.id === tabId);
         if (tab) {
-          const movedItem = tab.icons.splice(evt.oldIndex, 1)[0];
-          tab.icons.splice(evt.newIndex, 0, movedItem);
+          // 不使用 Sortable 的 DOM 下标：网格里还有一个不属于 icons 数组的“添加”按钮。
+          // 旧逻辑允许图标落到该按钮之后，下一次拖动时就会数组越界并写入 null。
+          const iconsById = new Map(tab.icons.map((icon) => [icon.id, icon]));
+          const orderedIcons = Array.from(grid.querySelectorAll("[data-icon-id]"))
+            .map((item) => iconsById.get(item.dataset.iconId))
+            .filter(Boolean);
+
+          if (orderedIcons.length !== tab.icons.length) {
+            console.error("拖拽排序失败：页面图标与存储数据不一致。");
+            render();
+            return;
+          }
+
+          tab.icons = orderedIcons;
           tab.icons.forEach((icon, index) => {
             icon.order = index;
           });
-          saveData();
+
+          // Sortable 可能临时把图标放到“添加”按钮之后，立即重绘以恢复固定布局。
+          await saveData("config");
+          render();
         }
       },
     });
