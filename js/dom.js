@@ -82,3 +82,11 @@ export const syncLastSuccessMsg = document.getElementById("syncLastSuccessMsg");
 export const toastContainer = document.getElementById("toast-container");
 export const triggerSyncBtn = document.getElementById("triggerSyncBtn");
 export const saveSyncSettingsBtn = document.getElementById("saveSyncSettingsBtn");
+
+// Color Labels Settings Elements
+export const openColorLabelsBtn = document.getElementById("openColorLabelsBtn");
+export const colorLabelsModalEl = document.getElementById("colorLabelsModal");
+export const colorLabelsModal = new bootstrap.Modal(colorLabelsModalEl);
+export const colorLabelsList = document.getElementById("colorLabelsList");
+export const resetColorLabelsBtn = document.getElementById("resetColorLabelsBtn");
+export const saveColorLabelsBtn = document.getElementById("saveColorLabelsBtn");

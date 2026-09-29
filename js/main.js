@@ -29,6 +29,11 @@ const setupEventListeners = () => {
     DOM.triggerSyncBtn.addEventListener("click", Handlers.handleTriggerSync);
   }
 
+  // Color Labels Settings
+  DOM.openColorLabelsBtn.addEventListener("click", Handlers.showColorLabelsModal);
+  DOM.resetColorLabelsBtn.addEventListener("click", Handlers.resetColorLabelsToDefault);
+  DOM.saveColorLabelsBtn.addEventListener("click", Handlers.saveColorLabels);
+
   // File Inputs
   DOM.importFileInput.addEventListener("change", Handlers.importData);
 

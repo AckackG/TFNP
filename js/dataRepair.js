@@ -1,3 +1,5 @@
+import { BORDER_COLORS, COLOR_LABEL_MAX_LENGTH } from "./constants.js";
+
 const isRecord = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 
 const createRecoveredId = (type, index) =>
@@ -118,6 +120,37 @@ export const repairAppData = (input) => {
     changed = true;
   }
   data.config.tabs = tabs;
+
+  // 颜色含义只保存用户改过的项；缺失时读取默认值，不在此补写
+  if ("colorLabels" in data.config) {
+    if (!isRecord(data.config.colorLabels)) {
+      delete data.config.colorLabels;
+      changed = true;
+    } else {
+      const labels = data.config.colorLabels;
+      Object.keys(labels).forEach((color) => {
+        if (!BORDER_COLORS.includes(color) || color === "transparent") {
+          delete labels[color];
+          changed = true;
+          return;
+        }
+        if (typeof labels[color] !== "string") {
+          delete labels[color];
+          changed = true;
+          return;
+        }
+        const cleaned = labels[color].trim().slice(0, COLOR_LABEL_MAX_LENGTH);
+        if (cleaned !== labels[color]) {
+          labels[color] = cleaned;
+          changed = true;
+        }
+      });
+      if (Object.keys(labels).length === 0) {
+        delete data.config.colorLabels;
+        changed = true;
+      }
+    }
+  }
 
   if (!isRecord(data.statistics)) {
     data.statistics = {};

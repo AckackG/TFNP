@@ -1,5 +1,11 @@
 import * as DOM from "./dom.js";
-import { state, saveData, saveSearchEnginePreference } from "./state.js";
+import {
+  state,
+  saveData,
+  saveSearchEnginePreference,
+  getColorLabel,
+  setColorLabels,
+} from "./state.js";
 import { render } from "./ui.js";
 import {
   abortFaviconFetch,
@@ -7,7 +13,13 @@ import {
   normalizeUrl,
   setFaviconImageSource,
 } from "./utils.js";
-import { SEARCH_ENGINES, DEFAULT_FAVICON, BORDER_COLORS } from "./constants.js";
+import {
+  SEARCH_ENGINES,
+  DEFAULT_FAVICON,
+  BORDER_COLORS,
+  DEFAULT_COLOR_LABELS,
+  COLOR_LABEL_MAX_LENGTH,
+} from "./constants.js";
 import { repairAppData } from "./dataRepair.js";
 
 const normalizeImportedDataUrls = (data) => {
@@ -28,18 +40,28 @@ export const initializeModalUIs = () => {
   const container = DOM.borderColorSelector;
   if (container.children.length === 0) {
     BORDER_COLORS.forEach((color) => {
+      const choice = document.createElement("div");
+      choice.className = "color-choice";
+
       const option = document.createElement("div");
       option.className = "color-option";
       option.dataset.color = color;
       if (color !== "transparent") {
         option.style.backgroundColor = color;
       }
-      container.appendChild(option);
+
+      const label = document.createElement("span");
+      label.className = "color-label";
+
+      choice.appendChild(option);
+      choice.appendChild(label);
+      container.appendChild(choice);
     });
+    refreshColorSelectorLabels();
 
     container.addEventListener("click", (e) => {
-      const target = e.target;
-      if (target.classList.contains("color-option")) {
+      const target = e.target.closest(".color-choice")?.querySelector(".color-option");
+      if (target) {
         container.querySelector(".selected")?.classList.remove("selected");
         target.classList.add("selected");
         const selectedColor = target.dataset.color;
@@ -57,6 +79,63 @@ export const initializeModalUIs = () => {
       }
     });
   }
+};
+
+// 选色器每个圆点下方显示该颜色的含义
+export const refreshColorSelectorLabels = () => {
+  DOM.borderColorSelector.querySelectorAll(".color-choice").forEach((choice) => {
+    const color = choice.querySelector(".color-option").dataset.color;
+    const label = color === "transparent" ? "无" : getColorLabel(color);
+    const labelEl = choice.querySelector(".color-label");
+    labelEl.textContent = label || "\u00a0";
+    choice.title = label;
+  });
+};
+
+// --- Color Labels Settings ---
+const renderColorLabelRows = (getLabel) => {
+  DOM.colorLabelsList.innerHTML = "";
+  BORDER_COLORS.filter((color) => color !== "transparent").forEach((color) => {
+    const row = document.createElement("div");
+    row.className = "d-flex align-items-center gap-3 mb-2";
+
+    const dot = document.createElement("div");
+    dot.className = "color-option flex-shrink-0";
+    dot.style.backgroundColor = color;
+    dot.style.cursor = "default";
+
+    const input = document.createElement("input");
+    input.type = "text";
+    input.className = "form-control";
+    input.maxLength = COLOR_LABEL_MAX_LENGTH;
+    input.dataset.color = color;
+    input.placeholder = "留空表示无含义";
+    input.value = getLabel(color);
+
+    row.appendChild(dot);
+    row.appendChild(input);
+    DOM.colorLabelsList.appendChild(row);
+  });
+};
+
+export const showColorLabelsModal = () => {
+  renderColorLabelRows(getColorLabel);
+  DOM.colorLabelsModal.show();
+};
+
+export const resetColorLabelsToDefault = () => {
+  renderColorLabelRows((color) => DEFAULT_COLOR_LABELS[color] || "");
+};
+
+export const saveColorLabels = async () => {
+  const labels = {};
+  DOM.colorLabelsList.querySelectorAll("input[data-color]").forEach((input) => {
+    labels[input.dataset.color] = input.value;
+  });
+  await setColorLabels(labels);
+  render();
+  refreshColorSelectorLabels();
+  DOM.colorLabelsModal.hide();
 };
 
 // --- Search Logic ---
@@ -92,6 +171,7 @@ export const showAddIconModal = () => {
   DOM.faviconSpinner.classList.add("d-none");
   DOM.faviconPreview.dataset.faviconCache = DEFAULT_FAVICON;
 
+  refreshColorSelectorLabels();
   DOM.borderColorSelector.querySelector(".selected")?.classList.remove("selected");
   DOM.borderColorSelector.querySelector('[data-color="transparent"]').classList.add("selected");
   DOM.faviconPreview.style.border = "none";
@@ -124,6 +204,7 @@ export const showEditIconModal = (iconId, tabId) => {
     DOM.moveIconBtn.dataset.sourceTabId = tabId;
 
     const color = icon.borderColor || "transparent";
+    refreshColorSelectorLabels();
     DOM.borderColorSelector.querySelector(".selected")?.classList.remove("selected");
     const colorOption =
       Array.from(DOM.borderColorSelector.querySelectorAll(".color-option")).find(

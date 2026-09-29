@@ -20,3 +20,17 @@ export const BORDER_COLORS = [
   "#9B59B6", // 紫色
   "#E67E22", // 胡萝卜橙
 ];
+
+// 颜色含义默认值：标签页按“主题”分类，颜色表达“你与这个网站的关系”
+export const DEFAULT_COLOR_LABELS = {
+  "#FF5733": "每日必开",
+  "#F1C40F": "神器",
+  "#33FF57": "靠谱常用",
+  "#3357FF": "查阅备查",
+  "#33FFF3": "新发现·待试",
+  "#9B59B6": "已付费/订阅",
+  "#FF33A1": "备胎/替代",
+  "#E67E22": "慢/需代理",
+};
+
+export const COLOR_LABEL_MAX_LENGTH = 12;

@@ -78,6 +78,7 @@
             <ul class="dropdown-menu dropdown-menu-end" aria-labelledby="settingsDropdown">
               <li><button class="dropdown-item" id="showStatsBtn">查看统计报告</button></li>
               <li><button class="dropdown-item" id="openSyncSettingsBtn">云端同步设置</button></li>
+              <li><button class="dropdown-item" id="openColorLabelsBtn">颜色含义设置</button></li>
               <li><hr class="dropdown-divider" /></li>
               <li><button class="dropdown-item" id="importBtn">导入数据</button></li>
               <li><button class="dropdown-item" id="exportBtn">导出数据</button></li>
@@ -420,6 +421,39 @@
           <div class="modal-footer">
             <button type="button" class="btn btn-warning" id="triggerSyncBtn">立即同步</button>
             <button type="button" class="btn btn-primary" id="saveSyncSettingsBtn">保存配置</button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <!-- Color Labels Modal -->
+    <div class="modal fade" id="colorLabelsModal" tabindex="-1" aria-hidden="true">
+      <div class="modal-dialog">
+        <div class="modal-content">
+          <div class="modal-header">
+            <h5 class="modal-title">颜色含义设置</h5>
+            <button
+              type="button"
+              class="btn-close"
+              data-bs-dismiss="modal"
+              aria-label="Close"
+            ></button>
+          </div>
+          <div class="modal-body">
+            <p class="text-muted small mb-3">
+              标签页按主题分类，颜色表示你与网站的关系。修改后会随云端同步。
+            </p>
+            <div id="colorLabelsList">
+              <!-- Rows will be inserted here by JS -->
+            </div>
+          </div>
+          <div class="modal-footer justify-content-between">
+            <button type="button" class="btn btn-outline-secondary" id="resetColorLabelsBtn">
+              恢复默认
+            </button>
+            <div class="d-flex gap-2">
+              <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">取消</button>
+              <button type="button" class="btn btn-primary" id="saveColorLabelsBtn">保存</button>
+            </div>
           </div>
         </div>
       </div>

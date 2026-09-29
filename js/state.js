@@ -1,6 +1,6 @@
 import { debounce } from "./utils.js";
 import { repairAppData } from "./dataRepair.js";
-import { SEARCH_ENGINES } from "./constants.js";
+import { SEARCH_ENGINES, DEFAULT_COLOR_LABELS, COLOR_LABEL_MAX_LENGTH } from "./constants.js";
 
 // 确保引入 debounce
 
@@ -110,4 +110,32 @@ export const saveSearchEnginePreference = async () => {
 // 记住当前选中的标签页（本地设置，独立键，不参与同步）
 export const saveActiveTabPreference = async () => {
   await chrome.storage.local.set({ activeTabId: state.activeTabId });
+};
+
+// 颜色含义：用户覆盖值优先（空字符串表示刻意清空），否则回退到默认值
+export const getColorLabel = (color) => {
+  if (!color || color === "transparent") return "";
+  const overrides = state.appData.config?.colorLabels;
+  if (overrides && Object.prototype.hasOwnProperty.call(overrides, color)) {
+    return overrides[color];
+  }
+  return DEFAULT_COLOR_LABELS[color] || "";
+};
+
+// 只保存与默认值不同的项，全部为默认时删除字段
+export const setColorLabels = async (labels) => {
+  const overrides = {};
+  Object.entries(labels).forEach(([color, label]) => {
+    const cleaned = String(label ?? "").trim().slice(0, COLOR_LABEL_MAX_LENGTH);
+    if (cleaned !== (DEFAULT_COLOR_LABELS[color] || "")) {
+      overrides[color] = cleaned;
+    }
+  });
+
+  if (Object.keys(overrides).length > 0) {
+    state.appData.config.colorLabels = overrides;
+  } else {
+    delete state.appData.config.colorLabels;
+  }
+  await saveData("config");
 };

@@ -1,5 +1,5 @@
 import * as DOM from "./dom.js";
-import { state, saveData } from "./state.js";
+import { state, saveData, getColorLabel } from "./state.js";
 import { normalizeUrl, setFaviconImageSource } from "./utils.js";
 
 export const render = () => {
@@ -50,7 +50,9 @@ export const renderTabContents = () => {
       item.dataset.iconId = icon.id;
       item.dataset.bsToggle = "tooltip";
       item.dataset.bsPlacement = "bottom";
-      item.title = icon.description || icon.url;
+      const colorLabel = getColorLabel(icon.borderColor);
+      const baseTitle = icon.description || icon.url;
+      item.title = colorLabel ? `[${colorLabel}] ${baseTitle}` : baseTitle;
       if (!safeUrl) {
         item.dataset.invalidUrl = "true";
         item.title = "此网址无效或不安全，请右键编辑。";
