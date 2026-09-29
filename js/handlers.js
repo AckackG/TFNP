@@ -5,6 +5,10 @@ import {
   saveSearchEnginePreference,
   getColorLabel,
   setColorLabels,
+  incrementClickCount,
+  removeClickStats,
+  replaceClickStats,
+  clickStatsToLegacy,
 } from "./state.js";
 import { render } from "./ui.js";
 import {
@@ -280,10 +284,9 @@ export const handleDeleteIcon = async () => {
   if (confirm("此操作不可恢复，是否确认删除？")) {
     const tab = state.appData.config.tabs.find((t) => t.id === state.activeTabId);
     tab.icons = tab.icons.filter((i) => i.id !== id);
-    delete state.appData.statistics.iconStats[id];
 
-    // 配置和对应统计都发生了变化，确保两部分都会同步到云端。
-    await saveData("both");
+    await saveData("config");
+    await removeClickStats([id]);
     render();
     DOM.iconModal.hide();
   }
@@ -362,16 +365,14 @@ export const renderTabManagementList = () => {
       const tabId = e.currentTarget.dataset.tabId;
       const tabToDelete = state.appData.config.tabs.find((t) => t.id === tabId);
       if (confirm(`确定要删除标签页 "${tabToDelete.name}" 吗？此标签页下的所有网站也将被删除。`)) {
-        if (tabToDelete) {
-          tabToDelete.icons.forEach((icon) => {
-            delete state.appData.statistics.iconStats[icon.id];
-          });
-        }
         state.appData.config.tabs = state.appData.config.tabs.filter((t) => t.id !== tabId);
         if (state.activeTabId === tabId) {
           state.activeTabId = state.appData.config.tabs[0].id;
         }
-        await saveData("both");
+        await saveData("config");
+        if (tabToDelete) {
+          await removeClickStats(tabToDelete.icons.map((icon) => icon.id));
+        }
         render();
         renderTabManagementList();
       }
@@ -416,22 +417,8 @@ export const handleAddTab = async () => {
 };
 
 // --- Statistics ---
-export const recordClick = async (iconId) => {
-  if (!iconId) return;
-
-  const stats = state.appData.statistics.iconStats;
-  if (!stats[iconId]) {
-    stats[iconId] = { totalClicks: 0 };
-  }
-  stats[iconId].totalClicks++;
-  // timestamps 从未被读取，历史上会无限增长并拖大同步体积；此处顺带清理旧数据
-  if (stats[iconId].timestamps) {
-    delete stats[iconId].timestamps;
-  }
-
-  // 关键修改：标识为 'stats' 变更，不会触发自动同步
-  await saveData("stats");
-};
+// 点击次数仅保存在本地独立键 clickStats 中，不参与同步
+export const recordClick = (iconId) => incrementClickCount(iconId);
 
 const renderStatsList = (listElement, data) => {
   listElement.innerHTML = "";
@@ -464,11 +451,10 @@ const renderStatsList = (listElement, data) => {
 };
 
 export const generateReport = () => {
-  const iconStats = state.appData.statistics.iconStats;
   const allIcons = state.appData.config.tabs.flatMap((t) => t.icons);
 
   const getTop10 = (targetIconIds = null) => {
-    let statsArray = Object.entries(iconStats);
+    let statsArray = Object.entries(state.clickStats);
 
     if (targetIconIds) {
       statsArray = statsArray.filter(([iconId, _]) => targetIconIds.includes(iconId));
@@ -477,7 +463,7 @@ export const generateReport = () => {
     return statsArray
       .map(([iconId, stats]) => {
         const icon = allIcons.find((i) => i.id === iconId);
-        return icon ? { ...icon, count: stats.totalClicks } : null;
+        return icon ? { ...icon, count: stats } : null;
       })
       .filter(Boolean)
       .sort((a, b) => b.count - a.count)
@@ -607,7 +593,9 @@ export const performWebsiteSearch = () => {
 
 // --- Import / Export ---
 export const exportData = () => {
-  const dataStr = JSON.stringify(state.appData, null, 2);
+  // 备份文件保留点击统计（旧格式），便于换机时手动恢复
+  const exportPayload = { ...state.appData, statistics: clickStatsToLegacy() };
+  const dataStr = JSON.stringify(exportPayload, null, 2);
   const blob = new Blob([dataStr], { type: "application/json" });
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
@@ -701,7 +689,7 @@ export const handleMergeImport = async () => {
   const importedData = state.importedData;
   const localData = state.appData;
   let changesMade = false;
-  let statsChanged = false;
+  const mergedClickStats = { ...state.clickStats };
 
   const localUrls = new Set(
     localData.config.tabs.flatMap((t) => t.icons).map((i) => normalizeUrl(i.url))
@@ -732,10 +720,11 @@ export const handleMergeImport = async () => {
         localTab.icons.push(newIcon);
         localUrls.add(normalizeUrl(newIcon.url));
 
-        const importedStats = importedData.statistics.iconStats[importedIcon.id];
-        if (importedStats) {
-          localData.statistics.iconStats[newIconId] = { ...importedStats };
-          statsChanged = true;
+        const importedClicks = Number(
+          importedData.statistics.iconStats[importedIcon.id]?.totalClicks
+        );
+        if (importedClicks > 0) {
+          mergedClickStats[newIconId] = importedClicks;
         }
         changesMade = true;
       }
@@ -743,8 +732,8 @@ export const handleMergeImport = async () => {
   });
 
   if (changesMade) {
-    // 若带入了点击统计，同时更新两类时间戳，避免云端漏掉导入的统计。
-    await saveData(statsChanged ? "both" : "config");
+    await saveData("config");
+    await replaceClickStats(mergedClickStats);
     alert("合并成功！页面将刷新。");
     location.reload();
   } else {
@@ -758,9 +747,16 @@ export const handleMergeImport = async () => {
 export const handleOverwriteImport = async () => {
   if (!state.importedData) return;
   // Update state
-  state.appData = state.importedData;
+  const importedData = state.importedData;
+  const importedClickStats = {};
+  Object.entries(importedData.statistics.iconStats).forEach(([iconId, stats]) => {
+    importedClickStats[iconId] = stats?.totalClicks;
+  });
+  importedData.statistics = { iconStats: {} };
+  state.appData = importedData;
 
-  await saveData("both");
+  await saveData("config");
+  await replaceClickStats(importedClickStats);
   alert("覆盖成功！页面将刷新。");
   state.importedData = null;
   DOM.importMergeModal.hide();

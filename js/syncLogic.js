@@ -7,8 +7,8 @@ let isSyncing = false;
 // 定义云端文件名常量
 const FILES = {
   CONFIG: "smartNavData.json.gz", // 保持原名以兼容 Config
-  STATS: "statsData.json.gz", // 新增 Stats 文件
   META: "meta.json",
+  // 点击统计已改为仅本地保存，云端旧的 statsData.json.gz 不再读写
 };
 
 // 统计配置里的图标总数，用于判断配置是否为"空"
@@ -71,8 +71,8 @@ export async function performSync(force = false) {
       throw new Error("无法连接到 WebDAV 服务器，请检查网络或配置。");
     }
 
-    // 3. 获取 Meta 数据
-    let metaData = { update_timestamp: 0, stats_updatetime: 0 };
+    // 3. 获取 Meta 数据（保留旧版 stats_updatetime 等字段，原样写回）
+    let metaData = { update_timestamp: 0 };
     try {
       const remoteMeta = await client.getFile(FILES.META);
       if (remoteMeta) {
@@ -83,25 +83,16 @@ export async function performSync(force = false) {
       console.warn("Could not read meta.json", e);
     }
 
-    // 兼容旧版 meta (没有 stats_updatetime 的情况)
-    if (!metaData.stats_updatetime) {
-      metaData.stats_updatetime = 0;
-    }
-
     // 4. 准备本地时间戳
     const localConfigTs = localData.update_timestamp || 0;
-    const localStatsTs = localData.stats_timestamp || 0;
 
-    console.log(`Sync Check:
-      Config: Local=${localConfigTs} vs Remote=${metaData.update_timestamp}
-      Stats : Local=${localStatsTs} vs Remote=${metaData.stats_updatetime}`);
+    console.log(
+      `Sync Check: Config Local=${localConfigTs} vs Remote=${metaData.update_timestamp}`
+    );
 
     let configChanged = false;
-    let statsChanged = false;
     let configPushed = false;
-    let statsPushed = false;
     let configPulled = false;
-    let statsPulled = false;
     let newDataToSave = null;
 
     // --- CONFIG 同步逻辑 ---
@@ -127,7 +118,6 @@ export async function performSync(force = false) {
 
         // 构造 Config 对象。
         // 注意：为了保持文件结构的向后兼容性，我们依然写入 statistics 键，但内容为空。
-        // 实际的统计数据现在存放在 FILES.STATS 中。
         const configPayload = {
           version: localData.version,
           config: localData.config,
@@ -165,42 +155,9 @@ export async function performSync(force = false) {
       }
     }
 
-    // --- STATS 同步逻辑 ---
-    if (localStatsTs > metaData.stats_updatetime) {
-      // PUSH Stats
-      console.log("Pushing Stats...");
-
-      const statsPayload = {
-        statistics: localData.statistics,
-        stats_timestamp: localStatsTs,
-      };
-
-      await client.putFile(FILES.STATS, statsPayload);
-      metaData.stats_updatetime = localStatsTs;
-      statsPushed = true;
-      // 仅在强制同步时提示统计推送，避免打扰
-      if (force) syncResultMessages.push("本地统计已推送");
-    } else if (metaData.stats_updatetime > localStatsTs) {
-      // PULL Stats
-      console.log("Pulling Stats...");
-      const remoteStatsObj = await client.getFile(FILES.STATS);
-
-      if (remoteStatsObj && remoteStatsObj.statistics) {
-        if (!newDataToSave) newDataToSave = { ...localData };
-
-        // 仅合并 Statistics 部分
-        newDataToSave.statistics = remoteStatsObj.statistics;
-        newDataToSave.stats_timestamp = remoteStatsObj.stats_timestamp;
-
-        statsChanged = true;
-        statsPulled = true;
-        if (force) syncResultMessages.push("云端统计已拉取");
-      }
-    }
-
-    // 5. 更新 Meta：只有当本地向云端推送了数据（Config 或 Stats）时才需要写 meta.json。
+    // 5. 更新 Meta：只有当本地向云端推送了配置时才需要写 meta.json。
     // 纯拉取场景下 meta.json 由推送方负责写入，这里不重复写。
-    if (configPushed || statsPushed) {
+    if (configPushed) {
       await client.putFileJson(FILES.META, metaData);
     }
 
@@ -211,31 +168,21 @@ export async function performSync(force = false) {
         latestData: latestStoredData,
         pulledData: newDataToSave,
         initialConfigTimestamp: localConfigTs,
-        initialStatsTimestamp: localStatsTs,
-        configPulled,
-        statsPulled,
       });
       newDataToSave = mergeResult.data;
 
-      if (mergeResult.configApplied || mergeResult.statsApplied) {
+      if (mergeResult.configApplied) {
         await chrome.storage.local.set({ smartNavData: newDataToSave });
       }
 
-      if (configPulled && !mergeResult.configApplied) {
+      if (!mergeResult.configApplied) {
         configChanged = false;
         syncResultMessages.push("同步期间本地配置已更新，已保留本地版本");
-      }
-      if (statsPulled && !mergeResult.statsApplied) {
-        statsChanged = false;
-        if (force) syncResultMessages.push("同步期间本地统计已更新，已保留本地版本");
       }
 
       if (configChanged) {
         // Config 变更极大可能影响界面（Tabs/Icons），需要刷新
         notifyFrontend("refresh", "云端配置已同步，页面即将刷新。");
-      } else if (statsChanged) {
-        // Stats 变更不需要刷新全页，如果强制同步则提示，否则静默
-        if (force) notifyFrontend("toast", "统计数据已更新。");
       }
     }
 

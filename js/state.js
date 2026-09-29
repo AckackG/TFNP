@@ -20,10 +20,16 @@ export const state = {
   sortableInstances: [],
   currentSearchEngine: "google", // 'google', 'bing', or 'sogou'
   importedData: null,
+  clickStats: {}, // { [iconId]: 点击次数 }，仅本地保存，不参与同步
 };
 
 export const loadData = async () => {
-  const result = await chrome.storage.local.get(["smartNavData", "searchEngine", "activeTabId"]);
+  const result = await chrome.storage.local.get([
+    "smartNavData",
+    "searchEngine",
+    "activeTabId",
+    "clickStats",
+  ]);
   // Handle main app data
   if (result.smartNavData) {
     const repairResult = repairAppData(result.smartNavData);
@@ -56,6 +62,8 @@ export const loadData = async () => {
     // 直接落盘，绕过 saveData（它会把时间戳自增为 now，导致空数据被判为"最新"）
     await chrome.storage.local.set({ smartNavData: state.appData });
   }
+
+  await loadClickStats(result.clickStats);
 
   // Handle search engine preference
   if (
@@ -138,4 +146,75 @@ export const setColorLabels = async (labels) => {
     delete state.appData.config.colorLabels;
   }
   await saveData("config");
+};
+
+// --- 点击统计（仅本地） ---
+const sanitizeClickStats = (value) => {
+  const stats = {};
+  if (value && typeof value === "object" && !Array.isArray(value)) {
+    Object.entries(value).forEach(([iconId, count]) => {
+      const n = Number(count);
+      if (Number.isFinite(n) && n > 0) stats[iconId] = Math.floor(n);
+    });
+  }
+  return stats;
+};
+
+// 从旧版 smartNavData.statistics 迁移一次；之后统计与配置分开存放，互不覆盖
+const loadClickStats = async (storedClickStats) => {
+  if (storedClickStats !== undefined) {
+    state.clickStats = sanitizeClickStats(storedClickStats);
+    return;
+  }
+
+  const legacy = {};
+  Object.entries(state.appData.statistics?.iconStats || {}).forEach(([iconId, stats]) => {
+    legacy[iconId] = stats?.totalClicks;
+  });
+  state.clickStats = sanitizeClickStats(legacy);
+  state.appData.statistics = { iconStats: {} };
+  // 不更新时间戳：迁移不是用户编辑，不应触发配置推送
+  await chrome.storage.local.set({
+    clickStats: state.clickStats,
+    smartNavData: state.appData,
+  });
+};
+
+// 其他新标签页写入后同步到内存，避免旧页面用过期数据覆盖
+export const applyExternalClickStats = (value) => {
+  state.clickStats = sanitizeClickStats(value);
+};
+
+const saveClickStats = () => chrome.storage.local.set({ clickStats: state.clickStats });
+
+export const incrementClickCount = (iconId) => {
+  if (!iconId) return Promise.resolve();
+  state.clickStats[iconId] = (state.clickStats[iconId] || 0) + 1;
+  // 同步调用 set：左键点击会立即跳转离开本页，不能先 await 其他异步操作
+  return saveClickStats();
+};
+
+export const removeClickStats = (iconIds) => {
+  let changed = false;
+  iconIds.forEach((iconId) => {
+    if (iconId in state.clickStats) {
+      delete state.clickStats[iconId];
+      changed = true;
+    }
+  });
+  return changed ? saveClickStats() : Promise.resolve();
+};
+
+export const replaceClickStats = (value) => {
+  state.clickStats = sanitizeClickStats(value);
+  return saveClickStats();
+};
+
+// 与旧版备份文件格式兼容：statistics.iconStats[iconId].totalClicks
+export const clickStatsToLegacy = () => {
+  const iconStats = {};
+  Object.entries(state.clickStats).forEach(([iconId, count]) => {
+    iconStats[iconId] = { totalClicks: count };
+  });
+  return { iconStats };
 };

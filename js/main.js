@@ -1,6 +1,6 @@
 import * as DOM from "./dom.js";
-import { state, loadData, saveActiveTabPreference } from "./state.js";
-import { render } from "./ui.js";
+import { state, loadData, saveActiveTabPreference, applyExternalClickStats } from "./state.js";
+import { render, renderClickCounts } from "./ui.js";
 import * as Handlers from "./handlers.js";
 import { fetchFavicon, debounce } from "./utils.js";
 
@@ -205,6 +205,13 @@ const initializeApp = async () => {
 
 // Start the app
 document.addEventListener("DOMContentLoaded", initializeApp);
+
+// 任意页面（含本页）写入点击统计后，刷新内存与角标，避免旧页面持有过期计数
+chrome.storage.onChanged.addListener((changes, namespace) => {
+  if (namespace !== "local" || !changes.clickStats) return;
+  applyExternalClickStats(changes.clickStats.newValue);
+  if (state.appData.config) renderClickCounts();
+});
 
 chrome.runtime.onMessage.addListener(async (request) => {
   if (request.action === "sync_completed_refresh") {

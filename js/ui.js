@@ -6,6 +6,7 @@ export const render = () => {
   disposeTooltips();
   renderTabs();
   renderTabContents();
+  renderClickCounts();
   initTooltips();
   initSortable();
 };
@@ -74,8 +75,12 @@ export const renderTabContents = () => {
       nameSpan.className = "icon-item-name";
       nameSpan.textContent = icon.name;
 
+      const countSpan = document.createElement("span");
+      countSpan.className = "icon-click-count";
+
       item.appendChild(wrapper);
       item.appendChild(nameSpan);
+      item.appendChild(countSpan);
 
       grid.appendChild(item);
     });
@@ -95,6 +100,51 @@ export const renderTabContents = () => {
 
     pane.appendChild(grid);
     DOM.tabContentContainer.appendChild(pane);
+  });
+};
+
+// 类似 Excel 三色刻度：本 TAB 内最小值=白、中位数=黄、最大值=红（不跨 TAB 比较）
+const SCALE_LOW = [255, 255, 255];
+const SCALE_MID = [255, 214, 51];
+const SCALE_HIGH = [255, 69, 58];
+
+const mixColor = (from, to, t) =>
+  `rgb(${from.map((c, i) => Math.round(c + (to[i] - c) * t)).join(", ")})`;
+
+const getMedian = (sorted) => {
+  const mid = (sorted.length - 1) / 2;
+  const lower = sorted[Math.floor(mid)];
+  const upper = sorted[Math.ceil(mid)];
+  return (lower + upper) / 2;
+};
+
+const getScaleColor = (value, min, mid, max) => {
+  if (max === min) return mixColor(SCALE_LOW, SCALE_LOW, 0);
+  if (value <= mid) {
+    return mixColor(SCALE_LOW, SCALE_MID, mid === min ? 0 : (value - min) / (mid - min));
+  }
+  return mixColor(SCALE_MID, SCALE_HIGH, (value - mid) / (max - mid));
+};
+
+// 只更新计数文字与颜色，供其他页面写入点击统计后局部刷新
+export const renderClickCounts = () => {
+  state.appData.config.tabs.forEach((tab) => {
+    const grid = document.getElementById(`grid-${tab.id}`);
+    if (!grid) return;
+
+    const counts = tab.icons.map((icon) => state.clickStats[icon.id] || 0);
+    const sorted = [...counts].sort((a, b) => a - b);
+    const min = sorted[0] ?? 0;
+    const max = sorted[sorted.length - 1] ?? 0;
+    const mid = sorted.length ? getMedian(sorted) : 0;
+
+    grid.querySelectorAll("[data-icon-id]").forEach((item) => {
+      const countEl = item.querySelector(".icon-click-count");
+      if (!countEl) return;
+      const count = state.clickStats[item.dataset.iconId] || 0;
+      countEl.textContent = count > 0 ? String(count) : "";
+      countEl.style.color = count > 0 ? getScaleColor(count, min, mid, max) : "";
+    });
   });
 };
 
