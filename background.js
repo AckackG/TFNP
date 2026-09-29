@@ -1,4 +1,4 @@
-import { performSync } from "./js/syncLogic.js";
+import { performSync, hasUnsyncedLocalChanges } from "./js/syncLogic.js";
 
 const getInitialData = () => ({
   version: "1.0",
@@ -13,6 +13,27 @@ const getInitialData = () => ({
   stats_timestamp: 0
 });
 
+const SYNC_ALARM = "webdav_sync";
+const getSyncInterval = (settings) => Math.max(5, Number.parseInt(settings?.interval, 10) || 30);
+
+// 按当前设置创建/清除定时同步。扩展更新、重新加载或浏览器重启后闹钟可能丢失，需要补建。
+const ensureSyncAlarm = async () => {
+  const { sync_settings } = await chrome.storage.local.get("sync_settings");
+  if (!sync_settings || !sync_settings.enabled) {
+    await chrome.alarms.clear(SYNC_ALARM);
+    return;
+  }
+  const interval = getSyncInterval(sync_settings);
+  const existing = await chrome.alarms.get(SYNC_ALARM);
+  if (!existing || existing.periodInMinutes !== interval) {
+    chrome.alarms.create(SYNC_ALARM, { periodInMinutes: interval });
+    console.log("Sync alarm created.");
+  }
+};
+
+// Service Worker 每次被唤醒时都检查一次，闹钟丢失时自动补建
+ensureSyncAlarm().catch(() => {});
+
 chrome.runtime.onInstalled.addListener(async (details) => {
   if (details.reason === "install") {
     const data = await chrome.storage.local.get("smartNavData");
@@ -20,20 +41,47 @@ chrome.runtime.onInstalled.addListener(async (details) => {
       await chrome.storage.local.set({ smartNavData: getInitialData() });
     }
   }
+  await ensureSyncAlarm();
 });
 
-// Sync Scheduling Logic
-chrome.storage.onChanged.addListener((changes, namespace) => {
-  if (namespace !== "local" || !changes.sync_settings) return;
+// 配置修改后自动同步：由后台负责防抖，页面关闭或跳转也不会丢失这次同步
+let autoSyncTimer = null;
+const scheduleAutoSync = () => {
+  clearTimeout(autoSyncTimer);
+  autoSyncTimer = setTimeout(async () => {
+    autoSyncTimer = null;
+    try {
+      // 同步自身写回本地时内容与基准一致，这里会跳过，避免循环触发
+      if (await hasUnsyncedLocalChanges()) {
+        await performSync(false);
+      }
+    } catch {
+      // performSync 已记录错误状态
+    }
+  }, 2000);
+};
 
-  const newSettings = changes.sync_settings.newValue;
-  if (newSettings && newSettings.enabled) {
-    const interval = Math.max(5, Number.parseInt(newSettings.interval, 10) || 30);
-    chrome.alarms.create("webdav_sync", { periodInMinutes: interval });
-    console.log("Sync alarm created.");
-  } else {
-    chrome.alarms.clear("webdav_sync");
-    console.log("Sync alarm cleared.");
+chrome.storage.onChanged.addListener((changes, namespace) => {
+  if (namespace !== "local") return;
+
+  if (changes.sync_settings) {
+    const oldSettings = changes.sync_settings.oldValue;
+    const newSettings = changes.sync_settings.newValue;
+    // 同步状态字段（上次检查时间等）变化不影响闹钟
+    if (
+      Boolean(oldSettings?.enabled) !== Boolean(newSettings?.enabled) ||
+      getSyncInterval(oldSettings) !== getSyncInterval(newSettings)
+    ) {
+      ensureSyncAlarm();
+    }
+    // 刚开启同步时立即同步一次
+    if (!oldSettings?.enabled && newSettings?.enabled) {
+      performSync(false).catch(() => {});
+    }
+  }
+
+  if (changes.smartNavData) {
+    scheduleAutoSync();
   }
 });
 
@@ -61,6 +109,7 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
 
 // Trigger Sync on Browser Startup
 chrome.runtime.onStartup.addListener(async () => {
+  await ensureSyncAlarm();
   const { sync_settings } = await chrome.storage.local.get("sync_settings");
   if (sync_settings && sync_settings.enabled) {
     console.log("Browser startup: Triggering sync...");

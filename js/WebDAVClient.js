@@ -35,6 +35,40 @@ export class WebDAVClient {
     };
   }
 
+  // 统一的请求入口：网络错误与认证失败转换为可读的中文提示
+  async request(url, options) {
+    let response;
+    try {
+      response = await fetch(url, options);
+    } catch (error) {
+      throw new Error("无法连接到 WebDAV 服务器，请检查网络或服务器地址。");
+    }
+    if (response.status === 401 || response.status === 403) {
+      throw new Error("WebDAV 认证失败，请检查用户名和应用密码。");
+    }
+    return response;
+  }
+
+  // 写入文件；父目录不存在时（404/409）创建目录后重试一次
+  async put(filename, body, contentType) {
+    const url = this.baseUrl + this.baseDir + filename;
+    const send = () =>
+      this.request(url, {
+        method: "PUT",
+        headers: { ...this.headers, "Content-Type": contentType },
+        body,
+      });
+
+    let response = await send();
+    if (response.status === 404 || response.status === 409) {
+      await this.ensureDirectory();
+      response = await send();
+    }
+    if (!response.ok) {
+      throw new Error(`上传失败: ${response.status} ${response.statusText}`);
+    }
+  }
+
   async checkConnection() {
     try {
       const response = await fetch(this.baseUrl, {
@@ -60,13 +94,13 @@ export class WebDAVClient {
 
   async _ensureDirectory() {
     const dirUrl = this.baseUrl + this.baseDir;
-    const checkRes = await fetch(dirUrl, {
+    const checkRes = await this.request(dirUrl, {
       method: "PROPFIND",
       headers: { ...this.headers, Depth: "0" },
     });
 
     if (checkRes.status === 404) {
-      const createRes = await fetch(dirUrl, {
+      const createRes = await this.request(dirUrl, {
         method: "MKCOL",
         headers: this.headers,
       });
@@ -80,17 +114,18 @@ export class WebDAVClient {
 
   /**
    * 下载文件 (支持自动识别 Gzip 压缩)
+   * 不预先检查目录：目录或文件不存在都返回 null，每次检查只需一个请求
    */
   async getFile(filename) {
-    await this.ensureDirectory();
     const url = this.baseUrl + this.baseDir + filename;
 
-    const response = await fetch(url, {
+    const response = await this.request(url, {
       method: "GET",
       headers: this.headers,
     });
 
-    if (response.status === 404) return null;
+    // 坚果云在父目录不存在时对 GET 返回 409，与 404 一样视为“文件不存在”
+    if (response.status === 404 || response.status === 409) return null;
     if (!response.ok) throw new Error(`下载失败: ${response.status}`);
 
     const blob = await response.blob();
@@ -124,34 +159,11 @@ export class WebDAVClient {
    * 上传文件 (强制使用 Gzip 压缩)
    */
   async putFile(filename, data) {
-    await this.ensureDirectory();
-    const url = this.baseUrl + this.baseDir + filename;
-
-    // 1. 转换为 JSON 字符串
-    const jsonString = JSON.stringify(data);
-
-    // 2. 创建 Gzip 压缩流
-    const sourceBlob = new Blob([jsonString], { type: "application/json" });
-    const cs = new CompressionStream("gzip");
-    const compressedStream = sourceBlob.stream().pipeThrough(cs);
-
-    // 3. 将流转回 Blob (这一步是必要的，因为 fetch body 直接传 stream 在某些环境下可能有兼容性问题，Blob 最稳)
-    const compressedResponse = new Response(compressedStream);
-    const compressedBlob = await compressedResponse.blob();
-
-    // 4. 上传
-    const response = await fetch(url, {
-      method: "PUT",
-      headers: {
-        ...this.headers,
-        "Content-Type": "application/gzip", // 明确告诉服务器这是压缩文件
-      },
-      body: compressedBlob,
-    });
-
-    if (!response.ok && response.status !== 201 && response.status !== 204) {
-      throw new Error(`上传失败: ${response.status} ${response.statusText}`);
-    }
+    const sourceBlob = new Blob([JSON.stringify(data)], { type: "application/json" });
+    const compressedStream = sourceBlob.stream().pipeThrough(new CompressionStream("gzip"));
+    // 转回 Blob：fetch 直接传 stream 在部分环境有兼容性问题
+    const compressedBlob = await new Response(compressedStream).blob();
+    await this.put(filename, compressedBlob, "application/gzip");
   }
 
   /**
@@ -159,22 +171,6 @@ export class WebDAVClient {
    * 用于 meta.json 等小文件
    */
   async putFileJson(filename, data) {
-    await this.ensureDirectory();
-    const url = this.baseUrl + this.baseDir + filename;
-
-    const jsonString = JSON.stringify(data);
-
-    const response = await fetch(url, {
-      method: "PUT",
-      headers: {
-        ...this.headers,
-        "Content-Type": "application/json",
-      },
-      body: jsonString,
-    });
-
-    if (!response.ok && response.status !== 201 && response.status !== 204) {
-      throw new Error(`上传失败: ${response.status} ${response.statusText}`);
-    }
+    await this.put(filename, JSON.stringify(data), "application/json");
   }
 }

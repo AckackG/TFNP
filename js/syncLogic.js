@@ -1,8 +1,9 @@
 import { WebDAVClient } from "./WebDAVClient.js";
 import { repairAppData } from "./dataRepair.js";
-import { mergePulledData } from "./syncMerge.js";
+import { configsEqual, mergeConfigs } from "./syncMerge.js";
 
 let isSyncing = false;
+let rerunRequested = false;
 
 // 定义云端文件名常量
 const FILES = {
@@ -11,8 +12,18 @@ const FILES = {
   // 点击统计已改为仅本地保存，云端旧的 statsData.json.gz 不再读写
 };
 
+/*
+ * 同步模型（不依赖各设备时钟）：
+ * - 云端 meta.json 的 update_timestamp 作为“版本号”，每次推送都会变化。
+ * - 本地 sync_base 记录上次同步成功时的云端版本号与云端配置（合并基准）。
+ * - 本地是否有改动：当前配置与 base.config 做内容比较。
+ * - 云端是否有改动：meta 版本号与 base.remoteRev 是否不同。
+ * - 双方都有改动时，以 base 为基准做三方合并，结果同时写回本地与云端。
+ * - 从未同步过（无 base）时，与云端做并集合并，不会删除任何一端的数据。
+ */
+
 // 统计配置里的图标总数，用于判断配置是否为"空"
-function countConfigIcons(config) {
+export function countConfigIcons(config) {
   if (!config || !Array.isArray(config.tabs)) return 0;
   return config.tabs.reduce(
     (sum, tab) => sum + (Array.isArray(tab.icons) ? tab.icons.length : 0),
@@ -20,187 +31,22 @@ function countConfigIcons(config) {
   );
 }
 
+// 更换服务器或账号后，旧的合并基准不再适用
+const getServerKey = (settings) => `${settings.server_url}|${settings.username}`;
+
+const cloneJson = (value) => JSON.parse(JSON.stringify(value));
+
 export async function performSync(force = false) {
   if (isSyncing) {
+    // 自动触发撞上正在进行的同步时，结束后再补跑一次，避免漏掉刚发生的修改
+    if (!force) rerunRequested = true;
     console.log("Sync in progress, skipping.");
     return { skipped: true, reason: "in_progress" };
   }
 
   isSyncing = true;
-  let syncResultMessages = [];
-
   try {
-    const { sync_settings, smartNavData: storedLocalData } = await chrome.storage.local.get([
-      "sync_settings",
-      "smartNavData",
-    ]);
-
-    if (!force && (!sync_settings || !sync_settings.enabled)) {
-      isSyncing = false;
-      return;
-    }
-
-    if (
-      !sync_settings ||
-      !sync_settings.server_url ||
-      !sync_settings.username ||
-      !sync_settings.password
-    ) {
-      throw new Error("配置缺失：请检查服务器地址、用户名和密码。");
-    }
-
-    const localRepair = repairAppData(storedLocalData);
-    const localData = localRepair.data;
-    if (localRepair.changed) {
-      // 后台可能先于新标签页启动，因此同步入口也要阻止坏结构被上传。
-      await chrome.storage.local.set({ smartNavData: localData });
-    }
-
-    const client = new WebDAVClient(
-      sync_settings.server_url,
-      sync_settings.username,
-      sync_settings.password
-    );
-
-    // 1. 记录检查开始时间
-    await updateSyncStatus(sync_settings, { checkTime: Date.now() });
-
-    // 2. 检查连接
-    const canConnect = await client.checkConnection();
-    if (!canConnect) {
-      throw new Error("无法连接到 WebDAV 服务器，请检查网络或配置。");
-    }
-
-    // 3. 获取 Meta 数据（保留旧版 stats_updatetime 等字段，原样写回）
-    let metaData = { update_timestamp: 0 };
-    try {
-      const remoteMeta = await client.getFile(FILES.META);
-      if (remoteMeta) {
-        // 合并远程 meta 数据
-        metaData = { ...metaData, ...remoteMeta };
-      }
-    } catch (e) {
-      console.warn("Could not read meta.json", e);
-    }
-
-    // 4. 准备本地时间戳
-    const localConfigTs = localData.update_timestamp || 0;
-
-    console.log(
-      `Sync Check: Config Local=${localConfigTs} vs Remote=${metaData.update_timestamp}`
-    );
-
-    let configChanged = false;
-    let configPushed = false;
-    let configPulled = false;
-    let newDataToSave = null;
-
-    // --- CONFIG 同步逻辑 ---
-    if (localConfigTs > metaData.update_timestamp) {
-      // 安全兜底：本地配置为空时，绝不推送去覆盖云端可能存在的非空数据
-      // （典型场景：全新浏览器首次同步，或异常时间戳导致误判为"本地更新"）
-      if (countConfigIcons(localData.config) === 0 && metaData.update_timestamp > 0) {
-        console.warn("本地配置为空，跳过推送以防覆盖云端数据；改为尝试拉取云端配置。");
-        const remoteConfig = await client.getFile(FILES.CONFIG);
-        if (remoteConfig && countConfigIcons(remoteConfig.config) > 0) {
-          if (!newDataToSave) newDataToSave = { ...localData };
-          newDataToSave.config = remoteConfig.config;
-          newDataToSave.version = remoteConfig.version;
-          newDataToSave.update_timestamp = remoteConfig.update_timestamp;
-          configChanged = true;
-          configPulled = true;
-          syncResultMessages.push("已阻止空数据覆盖，改为拉取云端配置");
-        }
-        // 云端也无有效数据时不做任何操作（不推送空配置）
-      } else {
-        // PUSH Config
-        console.log("Pushing Config...");
-
-        // 构造 Config 对象。
-        // 注意：为了保持文件结构的向后兼容性，我们依然写入 statistics 键，但内容为空。
-        const configPayload = {
-          version: localData.version,
-          config: localData.config,
-          statistics: { iconStats: {} }, // 占位符
-          update_timestamp: localConfigTs,
-        };
-
-        await client.putFile(FILES.CONFIG, configPayload);
-        metaData.update_timestamp = localConfigTs;
-        configPushed = true;
-        syncResultMessages.push("本地配置已推送");
-      }
-    } else if (metaData.update_timestamp > localConfigTs) {
-      // PULL Config
-      console.log("Pulling Config...");
-      const remoteConfig = await client.getFile(FILES.CONFIG);
-
-      if (remoteConfig) {
-        // 安全兜底：云端为空但本地有数据时，不用空数据覆盖本地（例如别的设备误推了空数据）
-        // 本地数据得以保留，用户下次编辑即可把正确数据重新推回云端，实现恢复
-        if (countConfigIcons(remoteConfig.config) === 0 && countConfigIcons(localData.config) > 0) {
-          console.warn("云端配置为空但本地有数据，跳过拉取以防丢失本地数据。");
-        } else {
-          if (!newDataToSave) newDataToSave = { ...localData };
-
-          // 仅合并 Config 部分
-          newDataToSave.config = remoteConfig.config;
-          newDataToSave.version = remoteConfig.version;
-          newDataToSave.update_timestamp = remoteConfig.update_timestamp;
-
-          configChanged = true;
-          configPulled = true;
-          syncResultMessages.push("云端配置已拉取");
-        }
-      }
-    }
-
-    // 5. 更新 Meta：只有当本地向云端推送了配置时才需要写 meta.json。
-    // 纯拉取场景下 meta.json 由推送方负责写入，这里不重复写。
-    if (configPushed) {
-      await client.putFileJson(FILES.META, metaData);
-    }
-
-    // 6. 保存到本地 Storage (如果从云端拉取了数据)
-    if (newDataToSave) {
-      const { smartNavData: latestStoredData } = await chrome.storage.local.get("smartNavData");
-      const mergeResult = mergePulledData({
-        latestData: latestStoredData,
-        pulledData: newDataToSave,
-        initialConfigTimestamp: localConfigTs,
-      });
-      newDataToSave = mergeResult.data;
-
-      if (mergeResult.configApplied) {
-        await chrome.storage.local.set({ smartNavData: newDataToSave });
-      }
-
-      if (!mergeResult.configApplied) {
-        configChanged = false;
-        syncResultMessages.push("同步期间本地配置已更新，已保留本地版本");
-      }
-
-      if (configChanged) {
-        // Config 变更极大可能影响界面（Tabs/Icons），需要刷新
-        notifyFrontend("refresh", "云端配置已同步，页面即将刷新。");
-      }
-    }
-
-    // 7. 结束状态更新
-    let statusMsg = "同步成功";
-    if (syncResultMessages.length > 0) {
-      statusMsg = syncResultMessages.join(", ");
-    } else {
-      statusMsg = "数据已是最新";
-    }
-
-    // 即使没有数据传输，也算作一次成功的“检查”
-    await updateSyncStatus(sync_settings, { syncTime: Date.now(), status: "success" });
-
-    if (force) {
-      notifyFrontend("toast", statusMsg);
-    }
-    return { skipped: false, message: statusMsg };
+    return await runSync(force);
   } catch (error) {
     console.error("Sync Error:", error);
     // 获取最新的 settings 以避免覆盖
@@ -213,7 +59,143 @@ export async function performSync(force = false) {
     throw error;
   } finally {
     isSyncing = false;
+    if (rerunRequested) {
+      rerunRequested = false;
+      setTimeout(() => performSync(false).catch(() => {}), 1000);
+    }
   }
+}
+
+async function runSync(force) {
+  const {
+    sync_settings,
+    smartNavData: storedLocalData,
+    sync_base: storedBase,
+  } = await chrome.storage.local.get(["sync_settings", "smartNavData", "sync_base"]);
+
+  if (!force && (!sync_settings || !sync_settings.enabled)) {
+    return { skipped: true, reason: "disabled" };
+  }
+
+  if (
+    !sync_settings ||
+    !sync_settings.server_url ||
+    !sync_settings.username ||
+    !sync_settings.password
+  ) {
+    throw new Error("配置缺失：请检查服务器地址、用户名和密码。");
+  }
+
+  const localRepair = repairAppData(storedLocalData);
+  const localData = localRepair.data;
+  if (localRepair.changed) {
+    // 后台可能先于新标签页启动，因此同步入口也要阻止坏结构被上传。
+    await chrome.storage.local.set({ smartNavData: localData });
+  }
+  const localConfig = localData.config;
+
+  const serverKey = getServerKey(sync_settings);
+  const base =
+    storedBase && storedBase.serverKey === serverKey && storedBase.config ? storedBase : null;
+
+  const client = new WebDAVClient(
+    sync_settings.server_url,
+    sync_settings.username,
+    sync_settings.password
+  );
+
+  await updateSyncStatus(sync_settings, { checkTime: Date.now() });
+
+  // 1. 读取云端版本号（空闲时每次检查只有这一个请求）
+  const meta = (await client.getFile(FILES.META)) || {};
+  const remoteRev = Number(meta.update_timestamp) || 0;
+
+  // 从未同步过时，只有本地确实有网站才算“有改动”（全新设备的默认空标签页不参与合并）
+  const localDirty = base
+    ? !configsEqual(localConfig, base.config)
+    : countConfigIcons(localConfig) > 0;
+  const remoteChanged = !base || remoteRev !== base.remoteRev;
+
+  if (!localDirty && !remoteChanged) {
+    return finishSync(sync_settings, force, "数据已是最新");
+  }
+
+  // 2. 云端有变化时才下载配置
+  let remoteConfig = null;
+  const messages = [];
+  if (remoteChanged && remoteRev > 0) {
+    const remoteFile = await client.getFile(FILES.CONFIG);
+    if (remoteFile && remoteFile.config) {
+      remoteConfig = repairAppData(cloneJson(remoteFile)).data.config;
+    }
+    // 安全兜底：云端为空但本地有数据时视为云端数据损坏，下面会用本地数据修复云端
+    if (remoteConfig && countConfigIcons(remoteConfig) === 0 && countConfigIcons(localConfig) > 0) {
+      console.warn("云端配置为空但本地有数据，忽略云端配置。");
+      remoteConfig = null;
+    }
+  }
+
+  // 3. 计算同步后云端应有的配置
+  // 云端没有可用配置（首次使用、文件缺失或为空）时，以本地为准并修复云端
+  let targetConfig = localConfig;
+  if (remoteConfig) {
+    targetConfig = localDirty
+      ? mergeConfigs(base ? base.config : null, localConfig, remoteConfig)
+      : remoteConfig;
+  }
+
+  // 安全兜底：绝不向云端推送空配置
+  const needPush = !remoteConfig || !configsEqual(targetConfig, remoteConfig);
+  if (needPush && countConfigIcons(targetConfig) === 0) {
+    return finishSync(sync_settings, force, "本地没有可上传的数据");
+  }
+
+  // 4. 推送
+  let newRev = remoteRev;
+  if (needPush) {
+    newRev = Math.max(Date.now(), remoteRev + 1);
+    await client.putFile(FILES.CONFIG, {
+      version: localData.version,
+      config: targetConfig,
+      statistics: { iconStats: {} }, // 占位符，兼容旧版文件结构
+      update_timestamp: newRev,
+    });
+    await client.putFileJson(FILES.META, { ...meta, update_timestamp: newRev });
+  }
+
+  // 5. 写回本地；同步期间页面若有新修改，叠加在同步结果之上
+  const localChanged = !configsEqual(targetConfig, localConfig);
+  if (localChanged) {
+    const { smartNavData: latestStored } = await chrome.storage.local.get("smartNavData");
+    const latestData = repairAppData(latestStored).data;
+    const finalConfig = configsEqual(latestData.config, localConfig)
+      ? targetConfig
+      : mergeConfigs(localConfig, latestData.config, targetConfig);
+
+    if (!configsEqual(finalConfig, latestData.config)) {
+      latestData.config = finalConfig;
+      latestData.update_timestamp = newRev;
+      await chrome.storage.local.set({ smartNavData: repairAppData(latestData).data });
+    }
+  }
+
+  // 6. 记录新的合并基准（= 当前云端内容）
+  await chrome.storage.local.set({
+    sync_base: { serverKey, remoteRev: newRev, config: targetConfig },
+  });
+
+  if (needPush && localChanged) messages.push("已合并本地与云端的修改");
+  else if (needPush) messages.push("本地修改已上传");
+  else if (localChanged) messages.push("已从云端更新");
+  else messages.push("数据已是最新");
+
+  return finishSync(sync_settings, force, messages.join("，"));
+}
+
+async function finishSync(settings, force, message) {
+  // 即使没有数据传输，也算作一次成功的“检查”
+  await updateSyncStatus(settings, { syncTime: Date.now(), status: "success" });
+  return { skipped: false, message };
 }
 
 // 辅助函数：更新状态，支持部分更新
@@ -231,11 +213,14 @@ async function updateSyncStatus(currentSettings, { checkTime, syncTime, status }
   await chrome.storage.local.set({ sync_settings: newSettings });
 }
 
-function notifyFrontend(type, message) {
-  chrome.tabs.query({}, (tabs) => {
-    tabs.forEach((tab) => {
-      const action = type === "refresh" ? "sync_completed_refresh" : "show_toast";
-      chrome.tabs.sendMessage(tab.id, { action: action, message: message }).catch(() => {});
-    });
-  });
+// 后台用于判断“本地配置是否相对上次同步有改动”，避免同步自身的写入再次触发同步
+export async function hasUnsyncedLocalChanges() {
+  const { smartNavData, sync_base, sync_settings } = await chrome.storage.local.get([
+    "smartNavData",
+    "sync_base",
+    "sync_settings",
+  ]);
+  if (!sync_settings || !sync_settings.enabled) return false;
+  if (!sync_base || sync_base.serverKey !== getServerKey(sync_settings)) return true;
+  return !configsEqual(repairAppData(smartNavData).data.config, sync_base.config);
 }

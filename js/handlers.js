@@ -246,6 +246,13 @@ export const handleIconFormSubmit = async (e) => {
   const name = DOM.nameInput.value;
   const description = DOM.descriptionInput.value;
   const tab = state.appData.config.tabs.find((t) => t.id === state.activeTabId);
+  const icon = id ? tab?.icons.find((i) => i.id === id) : null;
+  if (!tab || (id && !icon)) {
+    // 数据已被其他页面或同步修改（如该网站已被删除）
+    alert("该网站已在其他页面或设备上被删除或移动，请重新打开后再编辑。");
+    DOM.iconModal.hide();
+    return;
+  }
 
   const faviconCache = DOM.faviconPreview.classList.contains("d-none")
     ? DEFAULT_FAVICON
@@ -254,8 +261,7 @@ export const handleIconFormSubmit = async (e) => {
   const selectedColorEl = DOM.borderColorSelector.querySelector(".selected");
   const borderColor = selectedColorEl ? selectedColorEl.dataset.color : "transparent";
 
-  if (id) {
-    const icon = tab.icons.find((i) => i.id === id);
+  if (icon) {
     icon.url = url;
     icon.name = name;
     icon.description = description;
@@ -283,7 +289,7 @@ export const handleDeleteIcon = async () => {
   const id = DOM.iconIdInput.value;
   if (confirm("此操作不可恢复，是否确认删除？")) {
     const tab = state.appData.config.tabs.find((t) => t.id === state.activeTabId);
-    tab.icons = tab.icons.filter((i) => i.id !== id);
+    if (tab) tab.icons = tab.icons.filter((i) => i.id !== id);
 
     await saveData("config");
     await removeClickStats([id]);

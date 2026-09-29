@@ -1,17 +1,5 @@
-import { debounce } from "./utils.js";
 import { repairAppData } from "./dataRepair.js";
 import { SEARCH_ENGINES, DEFAULT_COLOR_LABELS, COLOR_LABEL_MAX_LENGTH } from "./constants.js";
-
-// 确保引入 debounce
-
-// 创建一个防抖的同步触发器，避免短时间内频繁操作导致多次网络请求
-// 延迟 2 秒执行，给用户连续操作留出缓冲
-// 此触发器现在仅用于配置变更 (Config)，统计变更不触发此逻辑
-const debouncedAutoSync = debounce(() => {
-  chrome.runtime.sendMessage({ action: "trigger_sync_now", force: false }).catch(() => {
-    // 忽略错误，通常是因为扩展上下文失效或后台未就绪
-  });
-}, 2000);
 
 // Using an object to hold the state, so it can be mutated across modules.
 export const state = {
@@ -76,39 +64,37 @@ export const loadData = async () => {
   }
 };
 
+// 本页最近写入的数据快照，用于在 storage.onChanged 中识别“自己写的”变更
+const recentOwnWrites = [];
+const rememberOwnWrite = (json) => {
+  recentOwnWrites.push(json);
+  if (recentOwnWrites.length > 10) recentOwnWrites.shift();
+};
+
 /**
- * 保存数据到本地存储
- * @param {string} type - 'config'、'stats' 或 'both'。默认为 'config' 以兼容旧调用。
+ * 保存数据到本地存储。自动同步由后台监听 storage 变化触发，页面随即关闭也不会漏掉。
  */
-export const saveData = async (type = "config") => {
-  const now = Date.now();
-
-  // 根据变更类型更新对应的时间戳
-  if (type === "both") {
-    state.appData.update_timestamp = now;
-    state.appData.stats_timestamp = now;
-  } else if (type === "config") {
-    state.appData.update_timestamp = now;
-  } else if (type === "stats") {
-    state.appData.stats_timestamp = now;
-  } else {
-    // Fallback: 如果未指定类型，默认视为配置变更
-    state.appData.update_timestamp = now;
-  }
-
+export const saveData = async () => {
+  state.appData.update_timestamp = Date.now();
+  rememberOwnWrite(JSON.stringify(state.appData));
   await chrome.storage.local.set({ smartNavData: state.appData });
+};
 
-  // --- MODIFIED: Trigger auto-sync logic ---
-  // 仅当配置 (config) 变更时触发自动同步防抖
-  // 统计数据 (stats) 变更不触发自动同步，仅依赖定时任务、浏览器启动或手动触发
-  if (type === "config" || type === "both") {
-    chrome.storage.local.get("sync_settings").then(({ sync_settings }) => {
-      if (sync_settings && sync_settings.enabled) {
-        console.log("Config saved, triggering auto-sync...");
-        debouncedAutoSync();
-      }
-    });
+/**
+ * 其他页面或后台同步写入了新数据时，替换本页内存中的数据。
+ * 返回 true 表示数据有变化、需要重绘。
+ */
+export const applyExternalAppData = (value) => {
+  if (!value) return false;
+  const json = JSON.stringify(value);
+  if (json === JSON.stringify(state.appData) || recentOwnWrites.includes(json)) return false;
+
+  state.appData = repairAppData(value).data;
+  const tabs = state.appData.config.tabs;
+  if (!tabs.some((t) => t.id === state.activeTabId)) {
+    state.activeTabId = tabs[0].id;
   }
+  return true;
 };
 
 export const saveSearchEnginePreference = async () => {

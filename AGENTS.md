@@ -27,7 +27,7 @@ Use ES modules, `const`/`let`, arrow functions where they improve clarity, and t
 
 ## Testing Guidelines
 
-No automated test suite is currently present. Validate changes manually in Chrome or a Chromium browser. At minimum, test new-tab loading, adding/editing/deleting icons, tab management, import/export, search engine selection, and WebDAV sync settings when affected. For storage changes, test both a fresh install and an existing profile with saved data.
+Run the automated tests with `npm test` (Node's built-in `node --test`, no dependencies to install). They cover sync (three-way merge, multi-device scenarios against an in-memory WebDAV server in `tests/helpers/fakeWebDAV.js`), the background worker, state, data repair, URL normalization, and the click color scale. Modules used by the background service worker (`syncLogic.js`, `syncMerge.js`, `dataRepair.js`, `url.js`, `constants.js`) must stay DOM-free. Also validate UI changes manually in Chrome or a Chromium browser. At minimum, test new-tab loading, adding/editing/deleting icons, tab management, import/export, search engine selection, and WebDAV sync settings when affected. For storage changes, test both a fresh install and an existing profile with saved data.
 
 ## Commit & Pull Request Guidelines
 

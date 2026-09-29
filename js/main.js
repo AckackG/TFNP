@@ -1,5 +1,11 @@
 import * as DOM from "./dom.js";
-import { state, loadData, saveActiveTabPreference, applyExternalClickStats } from "./state.js";
+import {
+  state,
+  loadData,
+  saveActiveTabPreference,
+  applyExternalClickStats,
+  applyExternalAppData,
+} from "./state.js";
 import { render, renderClickCounts } from "./ui.js";
 import * as Handlers from "./handlers.js";
 import { fetchFavicon, debounce } from "./utils.js";
@@ -176,8 +182,9 @@ const setupEventListeners = () => {
     const iconItem = e.target.closest(".icon-item");
     if (!iconItem || iconItem.classList.contains("add-icon-button")) return;
 
-    if (e.button === 1 && !DOM.editModeSwitch.checked) {
-      e.preventDefault();
+    if (e.button !== 1) return;
+    e.preventDefault(); // 拖拽模式下中键同样不打开网站，与左键行为一致
+    if (!DOM.editModeSwitch.checked) {
       if (iconItem.dataset.invalidUrl === "true") return;
       Handlers.recordClick(iconItem.dataset.iconId);
       window.open(iconItem.href, "_blank", "noopener");
@@ -206,22 +213,25 @@ const initializeApp = async () => {
 // Start the app
 document.addEventListener("DOMContentLoaded", initializeApp);
 
-// 任意页面（含本页）写入点击统计后，刷新内存与角标，避免旧页面持有过期计数
+// 其他页面或后台同步写入数据后，刷新本页内存，避免旧页面用过期数据覆盖新数据
 chrome.storage.onChanged.addListener((changes, namespace) => {
-  if (namespace !== "local" || !changes.clickStats) return;
-  applyExternalClickStats(changes.clickStats.newValue);
-  if (state.appData.config) renderClickCounts();
-});
+  if (namespace !== "local" || !state.appData.config) return;
 
-chrome.runtime.onMessage.addListener(async (request) => {
-  if (request.action === "sync_completed_refresh") {
-    console.log("Sync finished, updating UI...");
-    await loadData();
+  if (changes.smartNavData && applyExternalAppData(changes.smartNavData.newValue)) {
     render();
+    if (DOM.manageTabsModalEl.classList.contains("show")) {
+      Handlers.renderTabManagementList();
+    }
   }
 
-  // --- ADDED: Toast Notification Handler ---
-  else if (request.action === "show_toast") {
+  if (changes.clickStats) {
+    applyExternalClickStats(changes.clickStats.newValue);
+    renderClickCounts();
+  }
+});
+
+chrome.runtime.onMessage.addListener((request) => {
+  if (request.action === "show_toast") {
     showToast(request.message);
   }
 });
