@@ -11,12 +11,8 @@ import {
   clickStatsToLegacy,
 } from "./state.js";
 import { render } from "./ui.js";
-import {
-  abortFaviconFetch,
-  fetchFavicon,
-  normalizeUrl,
-  setFaviconImageSource,
-} from "./utils.js";
+import { getNavigationUrl, normalizeUrl } from "./url.js";
+import { abortFaviconFetch, fetchFavicon, setFaviconImageSource } from "./utils.js";
 import {
   SEARCH_ENGINES,
   DEFAULT_FAVICON,
@@ -29,7 +25,7 @@ import { repairAppData } from "./dataRepair.js";
 const normalizeImportedDataUrls = (data) => {
   data.config?.tabs?.forEach((tab) => {
     tab.icons?.forEach((icon) => {
-      const normalizedUrl = normalizeUrl(icon.url);
+      const normalizedUrl = getNavigationUrl(icon.url);
       if (!normalizedUrl) {
         throw new Error(`备份中包含无效或不安全的网址：${icon.name || "未命名网站"}`);
       }
@@ -165,12 +161,20 @@ export const selectSearchEngine = (engine) => {
 };
 
 // --- Icon CRUD ---
+const populateIconTabs = (sourceTabId) => {
+  const options = state.appData.config.tabs.map((tab) => new Option(tab.name, tab.id));
+  DOM.iconTabSelect.replaceChildren(...options);
+  DOM.iconTabSelect.value = sourceTabId;
+};
+
 export const showAddIconModal = () => {
   DOM.iconForm.reset();
   DOM.iconIdInput.value = "";
   DOM.iconModalLabel.textContent = "添加新网站";
   DOM.deleteIconBtn.classList.add("d-none");
-  DOM.moveIconContainer.classList.add("d-none");
+  DOM.iconTabField.classList.add("d-none");
+  DOM.iconForm.dataset.sourceTabId = state.activeTabId;
+  DOM.urlInput.setCustomValidity("");
   DOM.faviconPreview.classList.add("d-none");
   DOM.faviconSpinner.classList.add("d-none");
   DOM.faviconPreview.dataset.faviconCache = DEFAULT_FAVICON;
@@ -203,9 +207,10 @@ export const showEditIconModal = (iconId, tabId) => {
     DOM.faviconPreview.classList.remove("d-none");
     DOM.faviconSpinner.classList.add("d-none");
     DOM.deleteIconBtn.classList.remove("d-none");
-    DOM.moveIconContainer.classList.remove("d-none");
-    DOM.moveIconBtn.dataset.iconId = iconId;
-    DOM.moveIconBtn.dataset.sourceTabId = tabId;
+    DOM.iconForm.dataset.sourceTabId = tabId;
+    DOM.urlInput.setCustomValidity("");
+    populateIconTabs(tabId);
+    DOM.iconTabField.classList.toggle("d-none", state.appData.config.tabs.length === 1);
 
     const color = icon.borderColor || "transparent";
     refreshColorSelectorLabels();
@@ -236,7 +241,7 @@ export const handleIconFormSubmit = async (e) => {
   e.preventDefault();
   abortFaviconFetch();
   const id = DOM.iconIdInput.value;
-  const url = normalizeUrl(DOM.urlInput.value);
+  const url = getNavigationUrl(DOM.urlInput.value);
   if (!url) {
     DOM.urlInput.setCustomValidity("请输入有效且安全的网址。");
     DOM.urlInput.reportValidity();
@@ -245,12 +250,20 @@ export const handleIconFormSubmit = async (e) => {
   DOM.urlInput.setCustomValidity("");
   const name = DOM.nameInput.value;
   const description = DOM.descriptionInput.value;
-  const tab = state.appData.config.tabs.find((t) => t.id === state.activeTabId);
+  const tabs = state.appData.config.tabs;
+  const tab = tabs.find((t) => t.id === DOM.iconForm.dataset.sourceTabId);
   const icon = id ? tab?.icons.find((i) => i.id === id) : null;
   if (!tab || (id && !icon)) {
     // 数据已被其他页面或同步修改（如该网站已被删除）
     alert("该网站已在其他页面或设备上被删除或移动，请重新打开后再编辑。");
     DOM.iconModal.hide();
+    return;
+  }
+
+  const targetTab = icon ? tabs.find((t) => t.id === DOM.iconTabSelect.value) : tab;
+  if (!targetTab) {
+    alert("目标标签页已被删除，请重新选择后保存。");
+    populateIconTabs(tab.id);
     return;
   }
 
@@ -267,6 +280,14 @@ export const handleIconFormSubmit = async (e) => {
     icon.description = description;
     icon.faviconCache = faviconCache;
     icon.borderColor = borderColor;
+    if (targetTab !== tab) {
+      tab.icons = tab.icons.filter((item) => item.id !== id);
+      tab.icons.forEach((item, index) => {
+        item.order = index;
+      });
+      icon.order = (targetTab.icons.at(-1)?.order ?? -1) + 1;
+      targetTab.icons.push(icon);
+    }
   } else {
     tab.icons.push({
       id: `icon-${Date.now()}`,
@@ -295,35 +316,6 @@ export const handleDeleteIcon = async () => {
     await removeClickStats([id]);
     render();
     DOM.iconModal.hide();
-  }
-};
-
-export const moveIconToTab = async (iconId, sourceTabId, targetTabId) => {
-  const sourceTab = state.appData.config.tabs.find((t) => t.id === sourceTabId);
-  const targetTab = state.appData.config.tabs.find((t) => t.id === targetTabId);
-
-  if (!sourceTab || !targetTab || sourceTabId === targetTabId) {
-    console.error("Invalid move operation:", { sourceTabId, targetTabId });
-    return;
-  }
-
-  const iconIndex = sourceTab.icons.findIndex((i) => i.id === iconId);
-  if (iconIndex > -1) {
-    const [movedIcon] = sourceTab.icons.splice(iconIndex, 1);
-
-    movedIcon.order = targetTab.icons.length;
-    targetTab.icons.push(movedIcon);
-
-    sourceTab.icons.forEach((icon, index) => {
-      icon.order = index;
-    });
-
-    // 标识为 'config' 变更
-    await saveData("config");
-    render();
-    DOM.iconModal.hide();
-  } else {
-    console.error("Icon to move not found in source tab.");
   }
 };
 
@@ -506,8 +498,8 @@ export const generateReport = () => {
 
 export const showWebsiteSearchModal = () => {
   DOM.websiteSearchInput.value = "";
-  DOM.websiteSearchResults.innerHTML =
-    '<li class="list-group-item text-muted website-search-placeholder">请输入关键词进行搜索...</li>';
+  delete DOM.websiteSearchResults.dataset.query;
+  performWebsiteSearch();
   DOM.websiteSearchModal.show();
   DOM.websiteSearchModalEl.addEventListener(
     "shown.bs.modal",
@@ -518,15 +510,50 @@ export const showWebsiteSearchModal = () => {
   );
 };
 
+const selectWebsiteResult = (item) => {
+  const previous = DOM.websiteSearchResults.querySelector(".active");
+  if (previous) {
+    previous.classList.remove("active");
+    previous.setAttribute("aria-selected", "false");
+  }
+  item.classList.add("active");
+  item.setAttribute("aria-selected", "true");
+  DOM.websiteSearchInput.setAttribute("aria-activedescendant", item.id);
+};
+
+export const handleWebsiteSearchKeydown = (event) => {
+  if (event.isComposing || event.keyCode === 229) return;
+  if (!["Enter", "ArrowDown", "ArrowUp"].includes(event.key)) return;
+  event.preventDefault();
+  // 快速输入后立即按键时，先刷新尚在防抖等待中的结果。
+  performWebsiteSearch();
+  const current = DOM.websiteSearchResults.querySelector(".active");
+  if (!current) return;
+  if (event.key === "Enter") {
+    current.click();
+    return;
+  }
+  const next =
+    event.key === "ArrowDown" ? current.nextElementSibling : current.previousElementSibling;
+  if (next) {
+    selectWebsiteResult(next);
+    next.scrollIntoView({ block: "nearest" });
+  }
+};
+
 export const performWebsiteSearch = () => {
   const PinyinMatch = window.PinyinMatch;
   const query = DOM.websiteSearchInput.value.trim(); // Do not use toLowerCase() here, let PinyinMatch handle it
   const resultsList = DOM.websiteSearchResults;
+  if (resultsList.dataset.query === query) return;
+  resultsList.dataset.query = query;
   resultsList.innerHTML = "";
+  DOM.websiteSearchInput.removeAttribute("aria-activedescendant");
+  DOM.websiteSearchInput.setAttribute("aria-expanded", "false");
 
   if (!query) {
     resultsList.innerHTML =
-      '<li class="list-group-item text-muted website-search-placeholder">请输入关键词进行搜索...</li>';
+      '<li class="list-group-item text-muted website-search-placeholder">输入关键词，按 ↑ ↓ 选择，按 Enter 打开。</li>';
     return;
   }
 
@@ -551,10 +578,13 @@ export const performWebsiteSearch = () => {
     return;
   }
 
-  filteredIcons.forEach((icon) => {
+  filteredIcons.forEach((icon, index) => {
     const item = document.createElement("a");
-    const safeUrl = normalizeUrl(icon.url);
+    const safeUrl = getNavigationUrl(icon.url);
     item.href = safeUrl || "#";
+    item.id = `website-search-result-${index}`;
+    item.setAttribute("role", "option");
+    item.setAttribute("aria-selected", "false");
     item.target = "_blank";
     item.rel = "noopener noreferrer";
     item.className =
@@ -595,6 +625,8 @@ export const performWebsiteSearch = () => {
 
     resultsList.appendChild(item);
   });
+  DOM.websiteSearchInput.setAttribute("aria-expanded", "true");
+  selectWebsiteResult(resultsList.firstElementChild);
 };
 
 // --- Import / Export ---

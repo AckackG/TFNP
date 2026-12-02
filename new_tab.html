@@ -146,7 +146,9 @@
               <div class="mb-3">
                 <label for="urlInput" class="form-label">URL</label>
                 <input
-                  type="url"
+                  type="text"
+                  inputmode="url"
+                  spellcheck="false"
                   class="form-control"
                   id="urlInput"
                   required
@@ -184,21 +186,15 @@
                 <label for="descriptionInput" class="form-label">简介 (可选)</label>
                 <textarea class="form-control" id="descriptionInput" rows="2"></textarea>
               </div>
+              <div class="mb-3 d-none" id="iconTabField">
+                <label for="iconTabSelect" class="form-label">所属标签页</label>
+                <select class="form-select" id="iconTabSelect"></select>
+              </div>
             </form>
           </div>
           <div class="modal-footer justify-content-between">
             <div class="d-flex gap-2">
               <button type="button" class="btn btn-danger" id="deleteIconBtn">删除</button>
-              <div class="position-relative" id="moveIconContainer">
-                <button type="button" class="btn btn-info" id="moveIconBtn">移动标签页</button>
-                <div
-                  class="list-group position-absolute bottom-100 mb-2 d-none"
-                  id="moveIconTabsList"
-                  style="z-index: 1060; min-width: 150px"
-                >
-                  <!-- Dynamically populated -->
-                </div>
-              </div>
             </div>
             <div>
               <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">取消</button>
@@ -305,10 +301,15 @@
                 type="text"
                 class="form-control"
                 id="websiteSearchInput"
+                role="combobox"
+                aria-label="搜索已添加的网站"
+                aria-controls="websiteSearchResults"
+                aria-expanded="false"
+                aria-autocomplete="list"
                 placeholder="输入网站名称、URL 或简介中的内容进行搜索..."
               />
             </div>
-            <ul class="list-group" id="websiteSearchResults">
+            <ul class="list-group" id="websiteSearchResults" role="listbox" aria-label="搜索结果">
               <!-- Search results will be inserted here -->
             </ul>
           </div>

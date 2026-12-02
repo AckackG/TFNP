@@ -4,7 +4,7 @@ const HOST_PORT_WITHOUT_SCHEME_RE =
   /^(?:localhost|\[[0-9a-f:]+\]|[^/?#:\s]+(?:\.[^/?#:\s]+)+):\d+(?:[/?#]|$)/i;
 const BLOCKED_URL_PROTOCOLS = new Set(["javascript:", "data:", "vbscript:"]);
 
-export const normalizeUrl = (url) => {
+const formatUrl = (url, forComparison) => {
   if (typeof url !== "string") return "";
 
   const trimmedUrl = url.trim();
@@ -22,22 +22,12 @@ export const normalizeUrl = (url) => {
     }
 
     if (!["http:", "https:"].includes(parsed.protocol)) {
-      return trimmedUrl.replace(/[\\/]+$/g, "");
+      return forComparison ? trimmedUrl.replace(/[\\/]+$/g, "") : trimmedUrl;
     }
 
-    parsed.hostname = parsed.hostname.toLowerCase();
-    parsed.hash = "";
-
-    if (
-      (parsed.protocol === "http:" && parsed.port === "80") ||
-      (parsed.protocol === "https:" && parsed.port === "443")
-    ) {
-      parsed.port = "";
-    }
-
-    parsed.pathname = parsed.pathname.replace(/\/{2,}/g, "/");
-    if (parsed.pathname !== "/") {
-      parsed.pathname = parsed.pathname.replace(/[\\/]+$/g, "");
+    if (forComparison) {
+      parsed.pathname = parsed.pathname.replace(/\/{2,}/g, "/");
+      if (parsed.pathname !== "/") parsed.pathname = parsed.pathname.replace(/\/+$/g, "");
     }
 
     return parsed.toString();
@@ -45,3 +35,7 @@ export const normalizeUrl = (url) => {
     return "";
   }
 };
+
+// 保存和打开时保留路径和片段；去重沿用旧版的路径比较规则。
+export const getNavigationUrl = (url) => formatUrl(url, false);
+export const normalizeUrl = (url) => formatUrl(url, true);

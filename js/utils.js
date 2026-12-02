@@ -1,8 +1,6 @@
 import * as DOM from "./dom.js";
 import { CHROME_FAVICON_PREFIX, DEFAULT_FAVICON } from "./constants.js";
-import { normalizeUrl } from "./url.js";
-
-export { normalizeUrl };
+import { getNavigationUrl } from "./url.js";
 
 let faviconAbortController = null;
 
@@ -31,7 +29,7 @@ export const setFaviconImageSource = (image, faviconCache) => {
 };
 
 const getUrlInfo = (url) => {
-  const normalizedUrl = normalizeUrl(url);
+  const normalizedUrl = getNavigationUrl(url);
   try {
     const parsed = new URL(normalizedUrl);
     if (!["http:", "https:"].includes(parsed.protocol)) return null;

@@ -46,9 +46,8 @@ export const faviconPreview = document.getElementById("faviconPreview");
 export const faviconSpinner = document.getElementById("faviconSpinner");
 export const deleteIconBtn = document.getElementById("deleteIconBtn");
 export const borderColorSelector = document.getElementById("borderColorSelector");
-export const moveIconContainer = document.getElementById("moveIconContainer");
-export const moveIconBtn = document.getElementById("moveIconBtn");
-export const moveIconTabsList = document.getElementById("moveIconTabsList");
+export const iconTabField = document.getElementById("iconTabField");
+export const iconTabSelect = document.getElementById("iconTabSelect");
 
 // Tab Management Modal elements
 export const tabManagementList = document.getElementById("tab-management-list");

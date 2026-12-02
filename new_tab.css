@@ -179,6 +179,10 @@ body {
   word-break: break-all;
 }
 
+.website-search-item.active .website-url {
+  color: inherit;
+}
+
 /* Make placeholder text in search results less prominent */
 .website-search-placeholder {
   opacity: 0.6;

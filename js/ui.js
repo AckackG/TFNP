@@ -1,6 +1,7 @@
 import * as DOM from "./dom.js";
 import { state, saveData, getColorLabel } from "./state.js";
-import { normalizeUrl, setFaviconImageSource } from "./utils.js";
+import { getNavigationUrl } from "./url.js";
+import { setFaviconImageSource } from "./utils.js";
 import { createClickScale } from "./clickScale.js";
 
 export const render = () => {
@@ -46,7 +47,7 @@ export const renderTabContents = () => {
     tab.icons.sort((a, b) => a.order - b.order);
     tab.icons.forEach((icon) => {
       const item = document.createElement("a");
-      const safeUrl = normalizeUrl(icon.url);
+      const safeUrl = getNavigationUrl(icon.url);
       item.href = safeUrl || "#";
       item.className = "icon-item";
       item.dataset.iconId = icon.id;
